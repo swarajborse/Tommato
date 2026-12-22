@@ -1,0 +1,17 @@
+spring:
+  config:
+    import: optional:file:.env[.properties]
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/tomato_live}
+    username: ${DATABASE_USERNAME:tomato_user}
+    password: ${DATABASE_PASSWORD:}
+
+management:
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    com.tomato: DEBUG
+    org.flywaydb: INFO
