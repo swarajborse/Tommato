@@ -26,6 +26,9 @@ public class RestaurantService {
 
     @Transactional
     public RestaurantProfileResponse updateProfile(UUID userId, UpdateRestaurantProfileRequest request) {
+        if (!Double.isFinite(request.latitude()) || !Double.isFinite(request.longitude())) {
+            throw new com.tomato.common.exception.BadRequestException("Latitude and longitude must be finite numbers");
+        }
         Restaurant restaurant = findByUserIdOrThrow(userId);
         restaurant.setName(request.name().trim());
         restaurant.setAddress(request.address().trim());

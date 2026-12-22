@@ -144,6 +144,9 @@ public class AuthService {
         if ((latitude == null) != (longitude == null)) {
             throw new BadRequestException("Latitude and longitude must both be provided together");
         }
+        if (latitude != null && (!Double.isFinite(latitude) || !Double.isFinite(longitude))) {
+            throw new BadRequestException("Latitude and longitude must be finite numbers");
+        }
     }
 
     private String normalizeEmail(String email) {
