@@ -16,6 +16,6 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
     Optional<Order> findWithItemsById(UUID id);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT o FROM Order o JOIN FETCH o.customer JOIN FETCH o.restaurant WHERE o.id = :id")
+    @Query("SELECT o FROM Order o WHERE o.id = :id")
     Optional<Order> findByIdForUpdate(@Param("id") UUID id);
 }

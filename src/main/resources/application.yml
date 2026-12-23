@@ -67,3 +67,7 @@ app:
     email: ${ADMIN_EMAIL:}
     password: ${ADMIN_PASSWORD:}
     name: ${ADMIN_NAME:Tomato System Admin}
+  order:
+    allow-customer-cancel-after-accept: true
+    allow-customer-cancel-when-ready: false
+    allow-admin-cancel-when-ready-before-dispatch: true
