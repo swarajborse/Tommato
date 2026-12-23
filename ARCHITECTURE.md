@@ -4,14 +4,11 @@
 
 Tomato Live is architected as a **package-by-feature modular monolith** targeting 50,000 daily orders, 100+ concurrent riders, and 300 simultaneous dispatch requests in a single city.
 
-A modular monolith was chosen over early microservices for Phase 1 because:
-- Domain boundaries (`user`, `customer`, `restaurant`, `rider`, `admin`) remain cleanly encapsulated by feature package while sharing ACID transactions inside PostgreSQL.
-- Zero distributed network serialization or cross-service Saga overhead is incurred during initial development.
-- Feature packages interact strictly through service contracts and domain IDs, enabling clean extraction into independent services later if specific modules (e.g., rider telemetry or dispatch) demand isolated scaling.
+A modular monolith keeps domain modules (`user`, `customer`, `restaurant`, `rider`, `admin`, `order`) isolated by package boundaries while sharing PostgreSQL ACID transactions and explicit port abstractions (such as `OrderPaymentEligibilityChecker` for Phase 3 payments).
 
 ---
 
-## 2. Component Diagram (Phase 1 Implemented vs Planned)
+## 2. Component Diagram (Phases 1 & 2 Implemented)
 
 ```mermaid
 flowchart TB
@@ -22,37 +19,34 @@ flowchart TB
     SecurityFilter --> RestaurantCtrl["RestaurantController (/api/restaurants/me)"]
     SecurityFilter --> RiderCtrl["RiderController (/api/riders/me)"]
     SecurityFilter --> AdminCtrl["AdminController (/api/admin/*)"]
+    SecurityFilter --> OrderCtrl["OrderController (/api/orders/*)"]
 
     AuthCtrl --> AuthSvc["AuthService"]
-    AuthSvc --> JwtSvc["JwtService (HMAC-SHA256)"]
-    AuthSvc --> UserRepo["UserRepository"]
-    AuthSvc --> CustomerRepo["CustomerRepository"]
-    AuthSvc --> RestaurantRepo["RestaurantRepository"]
-    AuthSvc --> RiderRepo["RiderRepository"]
+    AuthSvc --> JwtSvc["JwtService"]
+    OrderCtrl --> OrderSvc["OrderService"]
+    OrderCtrl --> OrderStatusSvc["OrderStatusService"]
 
-    UserCtrl --> UserSvc["UserService"]
-    CustomerCtrl --> CustomerSvc["CustomerService"]
-    RestaurantCtrl --> RestaurantSvc["RestaurantService"]
-    RiderCtrl --> RiderSvc["RiderService"]
-    AdminCtrl --> AdminSvc["AdminService"]
-    Bootstrap["AdminBootstrapRunner"] --> AdminBootSvc["AdminBootstrapService"]
+    OrderSvc --> PricingSvc["OrderPricingService (BigDecimal)"]
+    OrderSvc --> HashSvc["OrderRequestHashService (SHA-256)"]
+    OrderSvc --> CreationTxSvc["OrderCreationTxService (REQUIRES_NEW)"]
 
-    UserSvc --> UserRepo
-    CustomerSvc --> CustomerRepo
-    RestaurantSvc --> RestaurantRepo
-    RiderSvc --> RiderRepo
-    AdminSvc --> UserRepo
-    AdminBootSvc --> UserRepo
+    OrderStatusSvc --> StateMachine["OrderStateMachine"]
+    OrderStatusSvc --> PaymentPort["OrderPaymentEligibilityChecker (Phase 3 Boundary)"]
 
-    UserRepo --> Postgres[("PostgreSQL 16 (Flyway Managed)")]
-    CustomerRepo --> Postgres
-    RestaurantRepo --> Postgres
-    RiderRepo --> Postgres
+    CreationTxSvc --> OrderRepo["OrderRepository"]
+    CreationTxSvc --> IdemRepo["OrderIdempotencyRepository"]
+    CreationTxSvc --> HistoryRepo["OrderStatusHistoryRepository"]
+    OrderStatusSvc --> OrderRepo
+    OrderStatusSvc --> HistoryRepo
+
+    OrderRepo --> Postgres[("PostgreSQL 16 (Flyway V1 + V2)")]
+    IdemRepo --> Postgres
+    HistoryRepo --> Postgres
 ```
 
 ---
 
-## 3. Initial Database ER Diagram (Implemented in `V1__initial_schema.sql`)
+## 3. Database ER Diagram (`V1__initial_schema.sql` + `V2__order_management.sql`)
 
 ```mermaid
 erDiagram
@@ -93,59 +87,133 @@ erDiagram
         timestamptz created_at
     }
 
+    ORDERS {
+        uuid id PK
+        uuid customer_id FK
+        uuid restaurant_id FK
+        varchar status
+        numeric total
+        varchar currency
+        text delivery_address
+        double delivery_latitude
+        double delivery_longitude
+        varchar idempotency_key
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    ORDER_ITEMS {
+        uuid id PK
+        uuid order_id FK
+        varchar item_name
+        integer quantity
+        numeric unit_price
+        numeric subtotal
+    }
+
+    ORDER_STATUS_HISTORY {
+        uuid id PK
+        uuid order_id FK
+        varchar previous_status
+        varchar new_status
+        uuid changed_by FK
+        varchar reason
+        timestamptz created_at
+    }
+
+    ORDER_IDEMPOTENCY {
+        uuid id PK
+        uuid customer_id FK
+        varchar idempotency_key
+        varchar request_hash
+        uuid order_id FK
+        integer response_status
+        timestamptz created_at
+    }
+
     USERS ||--o| CUSTOMERS : "has profile"
     USERS ||--o| RESTAURANTS : "owns profile"
     USERS ||--o| RIDERS : "operates as"
+    CUSTOMERS ||--o{ ORDERS : "places"
+    RESTAURANTS ||--o{ ORDERS : "receives"
+    ORDERS ||--|{ ORDER_ITEMS : "contains snapshot"
+    ORDERS ||--o{ ORDER_STATUS_HISTORY : "records audit"
+    USERS ||--o{ ORDER_STATUS_HISTORY : "changed by"
+    CUSTOMERS ||--o{ ORDER_IDEMPOTENCY : "scopes key"
+    ORDERS ||--o{ ORDER_IDEMPOTENCY : "binds result"
 ```
 
 ---
 
-## 4. Authentication Flow
+## 4. Order State Machine & Cancellation Policy
+
+```mermaid
+stateDiagram-v2
+    [*] --> PLACED: POST /api/orders (CUSTOMER)
+    PLACED --> ACCEPTED: RESTAURANT / ADMIN (requires Payment PAID)
+    PLACED --> CANCELLED: CUSTOMER / ADMIN
+    ACCEPTED --> READY: RESTAURANT / ADMIN
+    ACCEPTED --> CANCELLED: CUSTOMER (policy) / ADMIN
+    READY --> PICKED_UP: Phase 5 Dispatch (deferred)
+    READY --> CANCELLED: ADMIN before dispatch (CUSTOMER forbidden)
+    PICKED_UP --> DELIVERED: Phase 5 Dispatch (deferred)
+    DELIVERED --> [*]
+    CANCELLED --> [*]
+```
+
+---
+
+## 5. Order Creation & Idempotency Flow
 
 ```mermaid
 sequenceDiagram
-    actor Client
-    participant Filter as JwtAuthenticationFilter
-    participant Auth as AuthController / AuthService
+    actor Customer
+    participant Ctrl as OrderController
+    participant Coord as OrderService (Non-TX)
+    participant Tx as OrderCreationTxService (REQUIRES_NEW)
     participant DB as PostgreSQL
-    participant JWT as JwtService
 
-    Client->>Auth: POST /api/auth/register (CUSTOMER/RESTAURANT/RIDER)
-    Auth->>DB: Check unique LOWER(email), save User (BCrypt) + Role Profile
-    DB-->>Auth: Committed UUIDs
-    Auth-->>Client: 201 Created (ApiResponse<UserResponse>)
-
-    Client->>Auth: POST /api/auth/login (email, password)
-    Auth->>DB: Load UserPrincipal + verify BCrypt & active=true
-    Auth->>JWT: Sign HS256 JWT (sub=userId, email, role, exp)
-    JWT-->>Auth: Signed Bearer JWT
-    Auth-->>Client: 200 OK (ApiResponse<AuthResponse>)
-
-    Client->>Filter: GET /api/customers/me (Authorization: Bearer JWT)
-    Filter->>JWT: Verify signature, issuer, expiration
-    Filter->>DB: Load UserPrincipal by userId, verify active=true & role match
-    Filter-->>Auth: SecurityContext populated -> 200 OK / 403 / 401
+    Customer->>Ctrl: POST /api/orders + Idempotency-Key
+    Ctrl->>Coord: createOrder(key, request, principal)
+    Coord->>Coord: Server BigDecimal pricing + SHA-256 request_hash
+    Coord->>Tx: Fast-path readOnly lookup (customer_id, key)
+    alt Existing key found
+        Tx-->>Coord: Replay if hash matches, or 409 IDEMPOTENCY_CONFLICT
+    else New key
+        Coord->>Tx: createOrderAtomically() in REQUIRES_NEW TX
+        Tx->>DB: INSERT orders, order_items, history, order_idempotency
+        alt Concurrent unique constraint violation (23505)
+            DB-->>Tx: Rollback REQUIRES_NEW TX cleanly
+            Tx-->>Coord: DataIntegrityViolationException
+            Coord->>Tx: Fresh readOnly lookup on committed row
+            Tx-->>Coord: Replay order (same hash) or 409 conflict (different hash)
+        else Success
+            DB-->>Tx: Commit atomically
+            Tx-->>Coord: 201 Created OrderResponse
+        end
+    end
 ```
 
 ---
 
-## 5. Key Technology Trade-Offs
+## 6. Transaction & Concurrency Strategy
 
-| Decision | Trade-Off | Rationale |
-|---|---|---|
-| **UUID Primary Keys** | Larger index footprint than `BIGINT` | Prevents sequential ID enumeration across public APIs and simplifies future shard/service extraction |
-| **UTC `TIMESTAMPTZ` Everywhere** | Requires consistent timezone discipline (`hibernate.jdbc.time_zone: UTC`) | Eliminates DST and local timezone skew across order/dispatch events |
-| **Stateless JWT + DB Active Check** | Single indexed primary-key lookup per authenticated request | Keeps auth horizontally stateless while guaranteeing deactivated users' tokens fail immediately |
-| **`spring.jpa.open-in-view: false`** | Requires explicit `@Transactional` service boundaries | Prevents long-lived HTTP requests from exhausting the HikariCP connection pool under 50k/day load |
-| **Flyway + `ddl-auto: validate`** | Schema changes require explicit SQL migrations | Guarantees production schema stability and prevents silent Hibernate DDL drift |
+1. **Idempotent Order Creation:**
+   - Outer `OrderService.createOrder` stays outside a Spring transaction so `OrderCreationTxService.createOrderAtomically` can run inside `Propagation.REQUIRES_NEW`.
+   - When concurrent identical requests race, PostgreSQL's unique index (`uq_orders_customer_idempotency` and `uq_order_idempotency_customer_key`) serializes the losers and rolls back their `REQUIRES_NEW` transaction without tainting an outer Hibernate session (`25P02`).
+   - `OrderService` catches `DataIntegrityViolationException` and performs a fresh `readOnly` lookup to return the committed winner order or throw `409 Conflict` if the payload hash differed.
+2. **Row-Locked Status Transitions (`OrderStatusService`):**
+   - Acquires PostgreSQL `SELECT ... FROM orders WHERE id = ? FOR UPDATE` (`LockModeType.PESSIMISTIC_WRITE`) solely on the `orders` row (no `JOIN FETCH` lock contention on `restaurants` or `customers`).
+   - Validates ownership/role, current status, `OrderStateMachine`, cancellation policy, and `OrderPaymentEligibilityChecker`, then updates `orders.status` (`saveAndFlush` so `@PreUpdate` updates `updated_at`) and inserts `order_status_history` in the same atomic transaction.
+3. **Authentication & Key Trade-Offs (Phase 1 Preserved):**
+   - UUID PKs prevent enumeration; UTC `TIMESTAMPTZ` avoids timezone drift; `open-in-view: false` prevents HikariCP pool starvation.
 
 ---
 
-## 6. Planned Future Modules (Not Yet Implemented)
+## 7. Planned Future Modules (Not Yet Implemented)
 
-The following capabilities are intentionally deferred to Phases 2–8 and are **not** present in Phase 1:
-
-- **Phase 2:** Restaurant menus, food catalog, cart, and core order lifecycle state machine
-- **Phase 3–4:** Real-time rider location ingestion (Redis geospatial), WebSocket telemetry, and concurrent rider dispatch engine
-- **Phase 5–6:** Idempotent payment processing, webhooks, and Kafka event-driven outbox
-- **Phase 7–8:** AI-powered customer support, rate limiting, observability dashboards, and load-test hardening
+The following capabilities remain deferred to Phases 3–8:
+- **Phase 3:** Payment intent/checkout processing, gateway webhooks, and DB-backed `OrderPaymentEligibilityChecker` implementation
+- **Phase 4+:** Trusted restaurant menu/catalogue price verification
+- **Phase 5–6:** Real-time rider telemetry (Redis geospatial), WebSocket updates, concurrent rider assignment, and `READY -> PICKED_UP -> DELIVERED` transitions
+- **Phase 7–8:** Kafka outbox/event streaming, AI customer support, and high-concurrency load verification

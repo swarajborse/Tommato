@@ -18,8 +18,8 @@ public class OpenApiConfig {
         return new OpenAPI()
                 .info(new Info()
                         .title("Tomato Live API")
-                        .version("v1 (Phase 1)")
-                        .description("Backend foundation, identity, PostgreSQL persistence, and JWT role-based security for Tomato Live.")
+                        .version("v2 (Phase 2)")
+                        .description("Backend foundation, JWT role-based security, idempotent order creation, state machine lifecycle, and payment eligibility checks for Tomato Live.")
                         .contact(new Contact().name("Tomato Live Engineering")))
                 .components(new Components()
                         .addSecuritySchemes(

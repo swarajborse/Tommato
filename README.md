@@ -1,7 +1,9 @@
 # Tomato Live — Backend
 
-Tomato Live is a high-reliability food delivery backend built to scale to **50,000 daily orders** in a single city.  
-**Phase 1** establishes the core modular monolith, PostgreSQL schema governance via Flyway, stateless JWT authentication, BCrypt password hashing, role-based access control (RBAC), request validation, centralized error envelopes, OpenAPI/Swagger documentation, and Testcontainers integration coverage.
+Tomato Live is a high-reliability food delivery backend built to scale to **50,000 daily orders** in a single city.
+
+- **Phase 1** established the modular monolith, PostgreSQL + Flyway schema governance, stateless JWT authentication, BCrypt password hashing, RBAC, request validation, uniform API envelopes, and OpenAPI/Swagger (`/docs`).
+- **Phase 2** adds **Order Management, State Machine & Idempotency**: idempotent order placement (`POST /api/orders`), server-authoritative `BigDecimal` pricing, item snapshots, locked order lifecycle transitions (`POST /api/orders/{id}/status`), chronological status history, and a Phase 3 payment eligibility integration boundary.
 
 ---
 
@@ -31,10 +33,13 @@ com.tomato
 ├── customer/     # Customer entity, CustomerRepository, CustomerService, CustomerController, DTOs
 ├── restaurant/   # Restaurant entity, RestaurantRepository, RestaurantService, RestaurantController, DTOs
 ├── rider/        # Rider entity, RiderRepository, RiderService, RiderController, DTOs
-└── admin/        # AdminBootstrapRunner, AdminBootstrapService, AdminService, AdminController, DTOs
+├── admin/        # AdminBootstrapRunner, AdminBootstrapService, AdminService, AdminController, DTOs
+└── order/        # Order, OrderItem, OrderStatusHistory, OrderIdempotency, OrderStateMachine, OrderPricingService,
+                  # OrderRequestHashService, OrderCreationTxService, OrderService, OrderStatusService,
+                  # OrderPaymentEligibilityChecker, OrderController
 ```
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for component, ER, and authentication flow diagrams, plus future phase boundaries.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for component, ER, idempotency, and state machine diagrams.
 
 ---
 
@@ -90,7 +95,7 @@ On Windows PowerShell:
 .\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=local"
 ```
 
-Flyway automatically runs `V1__initial_schema.sql` on startup and Hibernate verifies the schema (`ddl-auto: validate`).
+Flyway automatically runs `V1__initial_schema.sql` and `V2__order_management.sql` on startup, and Hibernate verifies the schema (`ddl-auto: validate`).
 
 ### 3. Run the Full Stack via Docker Compose
 
@@ -112,8 +117,9 @@ In Swagger UI, click **Authorize** and enter your JWT token from `POST /api/auth
 
 ## API Examples
 
-### Register Customer
+### Authentication
 ```bash
+# Register Customer
 curl -X POST http://localhost:8080/api/auth/register \
   -H "Content-Type: application/json" \
   -d '{
@@ -123,10 +129,8 @@ curl -X POST http://localhost:8080/api/auth/register \
     "phone": "9876543210",
     "role": "CUSTOMER"
   }'
-```
 
-### Login
-```bash
+# Login
 curl -X POST http://localhost:8080/api/auth/login \
   -H "Content-Type: application/json" \
   -d '{
@@ -135,18 +139,54 @@ curl -X POST http://localhost:8080/api/auth/login \
   }'
 ```
 
-### Fetch Authenticated User Profile
+### Order Management (Phase 2)
+
+> **Provisional Pricing Notice (Phase 2):** Menu/catalogue integration is deferred outside Phase 2. Item names and `unit_price` values submitted to `POST /api/orders` are stored as provisional snapshots while subtotals and `total` are computed strictly on the server with `BigDecimal`. Production ordering must validate prices against a trusted restaurant catalogue prior to payment.
+
+#### Create Order (CUSTOMER only, requires `Idempotency-Key`)
 ```bash
-curl http://localhost:8080/api/auth/me \
-  -H "Authorization: Bearer <YOUR_JWT_TOKEN>"
+curl -X POST http://localhost:8080/api/orders \
+  -H "Authorization: Bearer <CUSTOMER_JWT>" \
+  -H "Idempotency-Key: order-req-001" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "restaurant_id": "<RESTAURANT_UUID>",
+    "items": [
+      {"item_name": "Paneer Pizza", "quantity": 2, "unit_price": 250.00},
+      {"item_name": "Cold Coffee", "quantity": 1, "unit_price": 100.00}
+    ],
+    "delivery_address": "Sample delivery address",
+    "delivery_latitude": 19.8762,
+    "delivery_longitude": 75.3433
+  }'
 ```
 
-### Role-Protected Endpoints
-- `GET /api/customers/me` — `CUSTOMER`
-- `GET /api/restaurants/me`, `PUT /api/restaurants/me` — `RESTAURANT`
-- `GET /api/riders/me`, `PUT /api/riders/me` — `RIDER`
-- `GET /api/admin/users`, `PATCH /api/admin/users/{userId}/active` — `ADMIN`
-- `GET /api/users/me`, `PATCH /api/users/me` — Any authenticated active role (cannot modify `role`)
+- Replaying the same `Idempotency-Key` and payload returns the original order (`201`).
+- Reusing the same `Idempotency-Key` with a different payload returns `409 Conflict` (`IDEMPOTENCY_CONFLICT`).
+
+#### Get Order Details & History
+```bash
+curl http://localhost:8080/api/orders/<ORDER_UUID> \
+  -H "Authorization: Bearer <JWT>"
+
+curl http://localhost:8080/api/orders/<ORDER_UUID>/history \
+  -H "Authorization: Bearer <JWT>"
+```
+
+#### Transition Order Status
+```bash
+curl -X POST http://localhost:8080/api/orders/<ORDER_UUID>/status \
+  -H "Authorization: Bearer <JWT>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "status": "CANCELLED",
+    "reason": "Customer requested cancellation"
+  }'
+```
+
+- **Lifecycle:** `PLACED -> ACCEPTED -> READY -> PICKED_UP -> DELIVERED`, plus policy-governed cancellation (`CANCELLED`).
+- **Payment Eligibility:** `PLACED -> ACCEPTED` is blocked (`409 PAYMENT_REQUIRED`) unless `OrderPaymentEligibilityChecker` reports `PAID` (default Phase 2 implementation treats missing payments as unpaid).
+- **Ownership Policy:** Non-owning customers/restaurants receive a consistent non-disclosing `404 Not Found`; `RIDER` access returns `403 Forbidden` until Phase 5 dispatch.
 
 ---
 
@@ -166,5 +206,6 @@ Full suite (unit tests + Testcontainers PostgreSQL integration tests):
 
 ## Development Status
 
-- **Phase 1 (Complete):** Repository foundation, PostgreSQL + Flyway schema, JWT authentication, BCrypt, RBAC, Admin bootstrap, Jakarta validation, standard API envelopes, OpenAPI `/docs`, Docker setup, and unit/Testcontainers verification.
-- **Planned (Phases 2–8):** Restaurant menus, order lifecycle, cart/checkout, real-time rider location tracking, concurrent dispatch engine, payment processing, Kafka/Redis eventing, WebSockets, and AI customer support.
+- **Phase 1 (Complete):** Repository foundation, PostgreSQL + Flyway schema, JWT authentication, BCrypt, RBAC, Admin bootstrap, Jakarta validation, standard API envelopes, OpenAPI `/docs`, Docker setup, and automated tests.
+- **Phase 2 (Complete):** Order entities & `V2__order_management.sql`, `BigDecimal` pricing calculation, deterministic SHA-256 idempotency + PostgreSQL unique constraints, pessimistic-locked state machine (`OrderStateMachine`), cancellation & payment eligibility boundaries, order endpoints, and concurrency/integration test suites.
+- **Planned (Phases 3–8):** Payment processing & webhook verification (Phase 3), menu catalogue integration, real-time rider location tracking & concurrent dispatch engine (Phase 5/6), Kafka/Redis eventing, WebSockets, and AI customer support.
