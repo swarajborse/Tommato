@@ -1,6 +1,7 @@
 package com.tomato.config;
 
 import com.tomato.admin.bootstrap.AdminBootstrapProperties;
+import com.tomato.payment.security.PaymentWebhookProperties;
 import com.tomato.security.jwt.JwtProperties;
 import jakarta.annotation.PostConstruct;
 import java.nio.charset.StandardCharsets;
@@ -18,15 +19,18 @@ public class StartupSecretsValidator {
     private final Environment environment;
     private final JwtProperties jwtProperties;
     private final AdminBootstrapProperties adminProperties;
+    private final PaymentWebhookProperties paymentWebhookProperties;
 
     public StartupSecretsValidator(
             Environment environment,
             JwtProperties jwtProperties,
-            AdminBootstrapProperties adminProperties
+            AdminBootstrapProperties adminProperties,
+            PaymentWebhookProperties paymentWebhookProperties
     ) {
         this.environment = environment;
         this.jwtProperties = jwtProperties;
         this.adminProperties = adminProperties;
+        this.paymentWebhookProperties = paymentWebhookProperties;
     }
 
     @PostConstruct
@@ -39,13 +43,19 @@ public class StartupSecretsValidator {
         if (jwtProperties.expirationMs() <= 0) {
             throw new IllegalStateException("JWT_EXPIRATION must be a positive duration in milliseconds");
         }
+        if (!StringUtils.hasText(paymentWebhookProperties.secret())) {
+            throw new IllegalStateException("PAYMENT_WEBHOOK_SECRET must be configured");
+        }
+        if (paymentWebhookProperties.toleranceSeconds() <= 0) {
+            throw new IllegalStateException("PAYMENT_WEBHOOK_TOLERANCE_SECONDS must be positive");
+        }
 
         if (environment.acceptsProfiles(Profiles.of("prod"))) {
-            String lowerSecret = jwtSecret.toLowerCase(Locale.ROOT);
-            if (lowerSecret.contains("replace-with")
-                    || lowerSecret.contains("change-this")
-                    || lowerSecret.contains("changeme")) {
+            if (isPlaceholder(jwtSecret)) {
                 throw new IllegalStateException("JWT_SECRET must not use placeholder values in production");
+            }
+            if (isPlaceholder(paymentWebhookProperties.secret())) {
+                throw new IllegalStateException("PAYMENT_WEBHOOK_SECRET must not use placeholder values in production");
             }
             if (!StringUtils.hasText(environment.getProperty("spring.datasource.password"))) {
                 throw new IllegalStateException("DATABASE_PASSWORD must be configured in production");
@@ -54,5 +64,12 @@ public class StartupSecretsValidator {
                 throw new IllegalStateException("ADMIN_EMAIL and ADMIN_PASSWORD must be configured in production");
             }
         }
+    }
+
+    private boolean isPlaceholder(String secret) {
+        String lower = secret.toLowerCase(Locale.ROOT);
+        return lower.contains("replace-with")
+                || lower.contains("change-this")
+                || lower.contains("changeme");
     }
 }

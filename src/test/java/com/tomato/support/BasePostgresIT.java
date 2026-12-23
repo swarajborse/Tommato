@@ -15,6 +15,7 @@ public abstract class BasePostgresIT {
             "tomato-integration-test-secret-key-at-least-32-bytes-long-2026";
     protected static final String TEST_ADMIN_EMAIL = "bootstrap-admin@tomatolive.test";
     protected static final String TEST_ADMIN_PASSWORD = "AdminBootstrapPass123";
+    protected static final String TEST_WEBHOOK_SECRET = "test-webhook-signing-secret-2026";
 
     @ServiceConnection
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
@@ -30,5 +31,7 @@ public abstract class BasePostgresIT {
         registry.add("app.admin.email", () -> TEST_ADMIN_EMAIL);
         registry.add("app.admin.password", () -> TEST_ADMIN_PASSWORD);
         registry.add("app.admin.name", () -> "Test Root Admin");
+        registry.add("app.payment.webhook.secret", () -> TEST_WEBHOOK_SECRET);
+        registry.add("app.payment.webhook.tolerance-seconds", () -> "300");
     }
 }
