@@ -3,7 +3,8 @@
 Tomato Live is a high-reliability food delivery backend built to scale to **50,000 daily orders** in a single city.
 
 - **Phase 1** established the modular monolith, PostgreSQL + Flyway schema governance, stateless JWT authentication, BCrypt password hashing, RBAC, request validation, uniform API envelopes, and OpenAPI/Swagger (`/docs`).
-- **Phase 2** adds **Order Management, State Machine & Idempotency**: idempotent order placement (`POST /api/orders`), server-authoritative `BigDecimal` pricing, item snapshots, locked order lifecycle transitions (`POST /api/orders/{id}/status`), chronological status history, and a Phase 3 payment eligibility integration boundary.
+- **Phase 2** added **Order Management, State Machine & Idempotency**: idempotent order placement (`POST /api/orders`), server-authoritative `BigDecimal` pricing, item snapshots, locked order lifecycle transitions (`POST /api/orders/{id}/status`), chronological status history, and a payment eligibility boundary.
+- **Phase 3** adds **Payment Webhook, HMAC Verification & Replay Protection**: PostgreSQL-backed `V3__payment_management.sql` (`payments`, `payment_webhook_events`, `payment_webhook_attempts`), mock payment initiation (`POST /api/payments/initiate`), raw-body HMAC-SHA256 webhook verification (`POST /api/payments/webhook`), timestamp replay protection, durable event idempotency, and live PostgreSQL `OrderPaymentEligibilityChecker` integration.
 
 ---
 
@@ -34,9 +35,12 @@ com.tomato
 ├── restaurant/   # Restaurant entity, RestaurantRepository, RestaurantService, RestaurantController, DTOs
 ├── rider/        # Rider entity, RiderRepository, RiderService, RiderController, DTOs
 ├── admin/        # AdminBootstrapRunner, AdminBootstrapService, AdminService, AdminController, DTOs
-└── order/        # Order, OrderItem, OrderStatusHistory, OrderIdempotency, OrderStateMachine, OrderPricingService,
-                  # OrderRequestHashService, OrderCreationTxService, OrderService, OrderStatusService,
-                  # OrderPaymentEligibilityChecker, OrderController
+├── order/        # Order, OrderItem, OrderStatusHistory, OrderIdempotency, OrderStateMachine, OrderPricingService,
+│                 # OrderRequestHashService, OrderCreationTxService, OrderService, OrderStatusService,
+│                 # OrderPaymentEligibilityChecker, OrderController
+└── payment/      # Payment, PaymentWebhookEvent, PaymentWebhookAttempt, MockPaymentProvider, PaymentService,
+                  # WebhookSignatureService, PaymentWebhookService, WebhookProcessingTxService,
+                  # DatabaseOrderPaymentEligibilityChecker, PaymentController, PaymentWebhookController
 ```
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for component, ER, idempotency, and state machine diagrams.
@@ -70,6 +74,8 @@ Required environment variables:
 | `JWT_EXPIRATION` | Token TTL in milliseconds | Default `3600000` (1 hour) |
 | `ADMIN_EMAIL` | Bootstrap admin email | Optional in `local`, mandatory in `prod` |
 | `ADMIN_PASSWORD` | Bootstrap admin password | Optional in `local`, mandatory in `prod` |
+| `PAYMENT_WEBHOOK_SECRET` | HMAC-SHA256 webhook signing secret | Required at startup (must not be placeholder in `prod`) |
+| `PAYMENT_WEBHOOK_TOLERANCE_SECONDS` | Webhook timestamp tolerance window | Positive integer seconds, default `300` (5 minutes) |
 
 ---
 
@@ -95,7 +101,7 @@ On Windows PowerShell:
 .\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=local"
 ```
 
-Flyway automatically runs `V1__initial_schema.sql` and `V2__order_management.sql` on startup, and Hibernate verifies the schema (`ddl-auto: validate`).
+Flyway automatically runs `V1__initial_schema.sql`, `V2__order_management.sql`, and `V3__payment_management.sql` on startup, and Hibernate verifies the schema (`ddl-auto: validate`).
 
 ### 3. Run the Full Stack via Docker Compose
 
@@ -185,8 +191,45 @@ curl -X POST http://localhost:8080/api/orders/<ORDER_UUID>/status \
 ```
 
 - **Lifecycle:** `PLACED -> ACCEPTED -> READY -> PICKED_UP -> DELIVERED`, plus policy-governed cancellation (`CANCELLED`).
-- **Payment Eligibility:** `PLACED -> ACCEPTED` is blocked (`409 PAYMENT_REQUIRED`) unless `OrderPaymentEligibilityChecker` reports `PAID` (default Phase 2 implementation treats missing payments as unpaid).
+- **Payment Eligibility:** `PLACED -> ACCEPTED` is blocked (`409 PAYMENT_REQUIRED`) unless `DatabaseOrderPaymentEligibilityChecker` finds a `SUCCEEDED` payment record settled via verified webhook.
 - **Ownership Policy:** Non-owning customers/restaurants receive a consistent non-disclosing `404 Not Found`; `RIDER` access returns `403 Forbidden` until Phase 5 dispatch.
+
+### Payment Integration & Signed Webhook Verification (Phase 3)
+
+#### Initiate Pending Payment (Helper endpoint — CUSTOMER only)
+```bash
+curl -X POST http://localhost:8080/api/payments/initiate \
+  -H "Authorization: Bearer <CUSTOMER_JWT>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "order_id": "<ORDER_UUID>"
+  }'
+```
+
+- Uses server-side `orders.total` and `orders.currency` (`PENDING` status). Client-submitted amounts are ignored.
+- Returns `201 Created` on initial creation or `200 OK` returning an existing `PENDING` payment.
+
+#### Process Payment Provider Webhook (`POST /api/payments/webhook`)
+
+Expected `X-Signature` header format computed over `<t>.<exact_raw_request_body>`:
+
+```text
+X-Signature: t=<unix_seconds>,v1=<hex_hmac_sha256>
+```
+
+You can generate and optionally submit a raw-body signature locally using the helper script (without re-serializing JSON):
+
+```bash
+cat > /tmp/webhook.json <<'EOF'
+{"id":"evt_local_1","type":"payment.succeeded","data":{"order_id":"<ORDER_UUID>","amount":600.00}}
+EOF
+
+PAYMENT_WEBHOOK_SECRET="<YOUR_WEBHOOK_SECRET>" ./scripts/sign-webhook.sh /tmp/webhook.json http://localhost:8080/api/payments/webhook
+```
+
+- **Signature & Replay Rules:** Constant-time comparison (`MessageDigest.isEqual`) against exact received bytes; timestamps outside `±PAYMENT_WEBHOOK_TOLERANCE_SECONDS` are rejected with `401 INVALID_WEBHOOK_SIGNATURE`.
+- **Idempotency & Conflicts:** Same `(id, raw SHA-256 hash)` within tolerance returns `200 OK` (`duplicate: true`); same `id` with a different payload returns `409 WEBHOOK_PAYLOAD_CONFLICT`.
+- **Strict Separation:** A verified `payment.succeeded` webhook updates `payments` to `SUCCEEDED` (`paid_at` recorded) and unlocks restaurant acceptance — it never automatically sets the order to `ACCEPTED` or assigns a rider.
 
 ---
 
@@ -208,4 +251,5 @@ Full suite (unit tests + Testcontainers PostgreSQL integration tests):
 
 - **Phase 1 (Complete):** Repository foundation, PostgreSQL + Flyway schema, JWT authentication, BCrypt, RBAC, Admin bootstrap, Jakarta validation, standard API envelopes, OpenAPI `/docs`, Docker setup, and automated tests.
 - **Phase 2 (Complete):** Order entities & `V2__order_management.sql`, `BigDecimal` pricing calculation, deterministic SHA-256 idempotency + PostgreSQL unique constraints, pessimistic-locked state machine (`OrderStateMachine`), cancellation & payment eligibility boundaries, order endpoints, and concurrency/integration test suites.
-- **Planned (Phases 3–8):** Payment processing & webhook verification (Phase 3), menu catalogue integration, real-time rider location tracking & concurrent dispatch engine (Phase 5/6), Kafka/Redis eventing, WebSockets, and AI customer support.
+- **Phase 3 (Complete):** Mock payment initiation, `V3__payment_management.sql` (`payments`, `payment_webhook_events`, `payment_webhook_attempts`), raw-body HMAC-SHA256 webhook verification (`POST /api/payments/webhook`), timestamp tolerance replay protection, durable event idempotency, PostgreSQL `OrderPaymentEligibilityChecker` integration, and webhook security/concurrency tests.
+- **Planned (Phases 4–8):** Trusted menu catalogue integration, real-time rider location tracking & concurrent dispatch engine (Phase 5/6), Kafka/Redis eventing, WebSockets, and AI customer support.

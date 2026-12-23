@@ -4,15 +4,16 @@
 
 Tomato Live is architected as a **package-by-feature modular monolith** targeting 50,000 daily orders, 100+ concurrent riders, and 300 simultaneous dispatch requests in a single city.
 
-A modular monolith keeps domain modules (`user`, `customer`, `restaurant`, `rider`, `admin`, `order`) isolated by package boundaries while sharing PostgreSQL ACID transactions and explicit port abstractions (such as `OrderPaymentEligibilityChecker` for Phase 3 payments).
+A modular monolith keeps domain modules (`user`, `customer`, `restaurant`, `rider`, `admin`, `order`, `payment`) isolated by package boundaries while sharing PostgreSQL ACID transactions and explicit port abstractions (`OrderPaymentEligibilityChecker` implemented by `DatabaseOrderPaymentEligibilityChecker` in `com.tomato.payment`).
 
 ---
 
-## 2. Component Diagram (Phases 1 & 2 Implemented)
+## 2. Component Diagram (Phases 1–3 Implemented)
 
 ```mermaid
 flowchart TB
     Client["Web / Mobile / Swagger UI (/docs)"] --> SecurityFilter["JwtAuthenticationFilter + SecurityConfig"]
+    Gateway["Payment Provider Webhook"] --> WebhookCtrl["PaymentWebhookController (POST /api/payments/webhook)"]
     SecurityFilter --> AuthCtrl["AuthController (/api/auth/*)"]
     SecurityFilter --> UserCtrl["UserController (/api/users/me)"]
     SecurityFilter --> CustomerCtrl["CustomerController (/api/customers/me)"]
@@ -20,6 +21,7 @@ flowchart TB
     SecurityFilter --> RiderCtrl["RiderController (/api/riders/me)"]
     SecurityFilter --> AdminCtrl["AdminController (/api/admin/*)"]
     SecurityFilter --> OrderCtrl["OrderController (/api/orders/*)"]
+    SecurityFilter --> PayCtrl["PaymentController (/api/payments/*)"]
 
     AuthCtrl --> AuthSvc["AuthService"]
     AuthSvc --> JwtSvc["JwtService"]
@@ -31,22 +33,27 @@ flowchart TB
     OrderSvc --> CreationTxSvc["OrderCreationTxService (REQUIRES_NEW)"]
 
     OrderStatusSvc --> StateMachine["OrderStateMachine"]
-    OrderStatusSvc --> PaymentPort["OrderPaymentEligibilityChecker (Phase 3 Boundary)"]
+    OrderStatusSvc --> PaymentPort["OrderPaymentEligibilityChecker (Port)"]
+    PaymentPort <|.. EligibilityImpl["DatabaseOrderPaymentEligibilityChecker (com.tomato.payment)"]
 
-    CreationTxSvc --> OrderRepo["OrderRepository"]
-    CreationTxSvc --> IdemRepo["OrderIdempotencyRepository"]
-    CreationTxSvc --> HistoryRepo["OrderStatusHistoryRepository"]
-    OrderStatusSvc --> OrderRepo
-    OrderStatusSvc --> HistoryRepo
+    PayCtrl --> PaymentSvc["PaymentService"]
+    PaymentSvc --> MockProvider["MockPaymentProvider (PaymentProvider)"]
+    WebhookCtrl --> WebhookSvc["PaymentWebhookService"]
+    WebhookSvc --> SigSvc["WebhookSignatureService (Raw-Body HMAC-SHA256)"]
+    WebhookSvc --> WebhookTxSvc["WebhookProcessingTxService (REQUIRES_NEW)"]
+    WebhookSvc --> AuditSvc["WebhookAttemptAuditService (REQUIRES_NEW)"]
 
-    OrderRepo --> Postgres[("PostgreSQL 16 (Flyway V1 + V2)")]
-    IdemRepo --> Postgres
-    HistoryRepo --> Postgres
+    CreationTxSvc --> Postgres[("PostgreSQL 16 (Flyway V1 + V2 + V3)")]
+    OrderStatusSvc --> Postgres
+    PaymentSvc --> Postgres
+    WebhookTxSvc --> Postgres
+    AuditSvc --> Postgres
+    EligibilityImpl --> Postgres
 ```
 
 ---
 
-## 3. Database ER Diagram (`V1__initial_schema.sql` + `V2__order_management.sql`)
+## 3. Database ER Diagram (`V1` + `V2` + `V3__payment_management.sql`)
 
 ```mermaid
 erDiagram
@@ -131,6 +138,40 @@ erDiagram
         timestamptz created_at
     }
 
+    PAYMENTS {
+        uuid id PK
+        uuid order_id FK
+        varchar provider
+        varchar provider_payment_id UK
+        numeric amount
+        varchar currency
+        varchar status
+        timestamptz created_at
+        timestamptz updated_at
+        timestamptz paid_at
+    }
+
+    PAYMENT_WEBHOOK_EVENTS {
+        uuid id PK
+        varchar provider_event_id UK
+        varchar event_type
+        varchar payload_hash
+        varchar processing_status
+        timestamptz received_at
+        timestamptz processed_at
+        varchar failure_reason
+    }
+
+    PAYMENT_WEBHOOK_ATTEMPTS {
+        uuid id PK
+        varchar provider_event_id
+        varchar event_type
+        varchar payload_hash
+        varchar outcome
+        varchar details
+        timestamptz created_at
+    }
+
     USERS ||--o| CUSTOMERS : "has profile"
     USERS ||--o| RESTAURANTS : "owns profile"
     USERS ||--o| RIDERS : "operates as"
@@ -141,6 +182,7 @@ erDiagram
     USERS ||--o{ ORDER_STATUS_HISTORY : "changed by"
     CUSTOMERS ||--o{ ORDER_IDEMPOTENCY : "scopes key"
     ORDERS ||--o{ ORDER_IDEMPOTENCY : "binds result"
+    ORDERS ||--o{ PAYMENTS : "settles via"
 ```
 
 ---
@@ -196,7 +238,55 @@ sequenceDiagram
 
 ---
 
-## 6. Transaction & Concurrency Strategy
+## 6. Payment Webhook Verification, Replay & Transaction Flow (Phase 3)
+
+```mermaid
+sequenceDiagram
+    actor Provider as Payment Provider
+    participant Ctrl as PaymentWebhookController
+    participant Svc as PaymentWebhookService (Non-TX)
+    participant Sig as WebhookSignatureService
+    participant Tx as WebhookProcessingTxService (REQUIRES_NEW)
+    participant Audit as WebhookAttemptAuditService (REQUIRES_NEW)
+    participant DB as PostgreSQL
+
+    Provider->>Ctrl: POST /api/payments/webhook (raw byte[] + X-Signature)
+    Ctrl->>Svc: processWebhook(signatureHeader, rawBody)
+    Svc->>Sig: verifySignature(t, v1 over "<t>.<rawBody>", ±tolerance)
+    alt Missing / Malformed / Expired / Invalid HMAC
+        Sig-->>Svc: WebhookVerificationException
+        Svc->>Audit: Persist failure attempt (no secrets logged)
+        Svc-->>Ctrl: 401 INVALID_WEBHOOK_SIGNATURE
+    else Signature & Freshness Valid
+        Svc->>Svc: Parse JSON & Bean-Validate; compute SHA-256 payloadHash
+        Svc->>Tx: findExistingEvent(eventId)
+        alt Existing Event Found
+            alt Hash Mismatch
+                Svc->>Audit: Record PAYLOAD_CONFLICT
+                Svc-->>Ctrl: 409 WEBHOOK_PAYLOAD_CONFLICT
+            else Same Payload & PROCESSED
+                Svc->>Audit: Record DUPLICATE_ACKNOWLEDGED
+                Svc-->>Ctrl: 200 duplicate:true
+            end
+        else New Event ID
+            Svc->>Tx: claimAndProcessEvent() in REQUIRES_NEW TX
+            Tx->>DB: INSERT payment_webhook_events (PROCESSING)
+            Tx->>DB: Lock orders FOR UPDATE, then payments FOR UPDATE
+            Tx->>DB: Verify status=PLACED, amount & currency match -> SUCCEEDED + paid_at
+            Tx->>DB: UPDATE event PROCESSED & COMMIT
+            alt Concurrent Unique Constraint Violation
+                DB-->>Tx: Rollback REQUIRES_NEW cleanly
+                Svc->>Tx: Read committed winner -> return duplicate:true or 409 conflict
+            end
+            Svc->>Audit: Record PROCESSED / IGNORED_EVENT_TYPE
+            Svc-->>Ctrl: 200 acknowledged:true
+        end
+    end
+```
+
+---
+
+## 7. Transaction & Concurrency Strategy
 
 1. **Idempotent Order Creation:**
    - Outer `OrderService.createOrder` stays outside a Spring transaction so `OrderCreationTxService.createOrderAtomically` can run inside `Propagation.REQUIRES_NEW`.
@@ -205,15 +295,19 @@ sequenceDiagram
 2. **Row-Locked Status Transitions (`OrderStatusService`):**
    - Acquires PostgreSQL `SELECT ... FROM orders WHERE id = ? FOR UPDATE` (`LockModeType.PESSIMISTIC_WRITE`) solely on the `orders` row (no `JOIN FETCH` lock contention on `restaurants` or `customers`).
    - Validates ownership/role, current status, `OrderStateMachine`, cancellation policy, and `OrderPaymentEligibilityChecker`, then updates `orders.status` (`saveAndFlush` so `@PreUpdate` updates `updated_at`) and inserts `order_status_history` in the same atomic transaction.
-3. **Authentication & Key Trade-Offs (Phase 1 Preserved):**
+3. **Webhook Idempotency & Deadlock Prevention:**
+   - Both `PaymentService.initiatePayment` and `WebhookProcessingTxService` acquire pessimistic locks in a consistent order (`orders` before `payments`) to eliminate circular lock deadlocks.
+   - Partial unique index `uq_payments_order_succeeded` enforces at most one `SUCCEEDED` payment per order in PostgreSQL, while `uq_payment_webhook_events_provider_event_id` enforces single-processing across concurrent deliveries.
+4. **Module Boundary & Dependency Direction:**
+   - `com.tomato.payment` depends on `com.tomato.order` (implementing `OrderPaymentEligibilityChecker` via `DatabaseOrderPaymentEligibilityChecker`), while `com.tomato.order` has zero dependency back on `com.tomato.payment`.
+5. **Authentication & Key Trade-Offs (Phase 1 Preserved):**
    - UUID PKs prevent enumeration; UTC `TIMESTAMPTZ` avoids timezone drift; `open-in-view: false` prevents HikariCP pool starvation.
 
 ---
 
-## 7. Planned Future Modules (Not Yet Implemented)
+## 8. Planned Future Modules (Not Yet Implemented)
 
-The following capabilities remain deferred to Phases 3–8:
-- **Phase 3:** Payment intent/checkout processing, gateway webhooks, and DB-backed `OrderPaymentEligibilityChecker` implementation
+The following capabilities remain deferred to Phases 4–8:
 - **Phase 4+:** Trusted restaurant menu/catalogue price verification
 - **Phase 5–6:** Real-time rider telemetry (Redis geospatial), WebSocket updates, concurrent rider assignment, and `READY -> PICKED_UP -> DELIVERED` transitions
 - **Phase 7–8:** Kafka outbox/event streaming, AI customer support, and high-concurrency load verification
