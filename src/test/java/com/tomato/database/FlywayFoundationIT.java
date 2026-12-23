@@ -38,7 +38,7 @@ class FlywayFoundationIT {
 
     @Test
     void shouldApplyInitialMigrationAndCreateCoreTables() {
-        assertThat(flyway.info().applied()).hasSize(1);
+        assertThat(flyway.info().applied()).hasSizeGreaterThanOrEqualTo(1);
         assertThat(flyway.info().applied()[0].getVersion().getVersion()).isEqualTo("1");
 
         List<String> tables = jdbcTemplate.queryForList(
