@@ -71,3 +71,7 @@ app:
     allow-customer-cancel-after-accept: true
     allow-customer-cancel-when-ready: false
     allow-admin-cancel-when-ready-before-dispatch: true
+  payment:
+    webhook:
+      secret: ${PAYMENT_WEBHOOK_SECRET:}
+      tolerance-seconds: ${PAYMENT_WEBHOOK_TOLERANCE_SECONDS:300}

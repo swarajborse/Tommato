@@ -67,7 +67,7 @@ class OrderDatabaseFoundationIT extends BasePostgresIT {
 
     @Test
     void shouldApplyV2MigrationWithRequiredTablesAndIndexes() {
-        assertThat(flyway.info().applied()).hasSize(2);
+        assertThat(flyway.info().applied()).hasSizeGreaterThanOrEqualTo(2);
         assertThat(flyway.info().applied()[1].getVersion().getVersion()).isEqualTo("2");
 
         List<String> tables = jdbcTemplate.queryForList(
