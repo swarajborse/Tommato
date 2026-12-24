@@ -18,8 +18,8 @@ public class OpenApiConfig {
         return new OpenAPI()
                 .info(new Info()
                         .title("Tomato Live API")
-                        .version("v3 (Phase 3)")
-                        .description("Backend foundation, JWT role-based security, idempotent order creation, state machine lifecycle, mock payment initiation, and HMAC-SHA256 verified payment webhooks for Tomato Live.")
+                        .version("v4 (Phase 4)")
+                        .description("Backend foundation, JWT role-based security, idempotent order creation, state machine lifecycle, HMAC-SHA256 verified payment webhooks, and Redis GEO rider location & offline detection for Tomato Live.")
                         .contact(new Contact().name("Tomato Live Engineering")))
                 .components(new Components()
                         .addSecuritySchemes(

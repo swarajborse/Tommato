@@ -4,11 +4,55 @@
 
 Tomato Live is architected as a **package-by-feature modular monolith** targeting 50,000 daily orders, 100+ concurrent riders, and 300 simultaneous dispatch requests in a single city.
 
-A modular monolith keeps domain modules (`user`, `customer`, `restaurant`, `rider`, `admin`, `order`, `payment`) isolated by package boundaries while sharing PostgreSQL ACID transactions and explicit port abstractions (`OrderPaymentEligibilityChecker` implemented by `DatabaseOrderPaymentEligibilityChecker` in `com.tomato.payment`).
+Domain modules (`user`, `customer`, `restaurant`, `rider`, `admin`, `order`, `payment`) remain isolated behind explicit package boundaries and interfaces (`OrderPaymentEligibilityChecker` for payments; `RiderLocationQueryService` and `RiderDispatchEligibilityService` for future Phase 5 dispatch).
 
 ---
 
-## 2. Component Diagram (Phases 1–3 Implemented)
+## 2. Rider Location & Offline Detection Flow (Phase 4)
+
+```text
+Rider Mobile App
+       |
+       | POST /api/riders/{id}/location
+       v
+Rider Location Controller
+       |
+       v
+Rider Location Service
+       |
+       +------> Rider Repository (PostgreSQL)
+       |
+       +------> Redis GEO Index
+       |             |
+       |             +---- Latest Coordinates
+       |             +---- Heartbeat Timestamp
+       |
+       v
+Location Response
+
+Background Offline Monitor
+       |
+       v
+Redis Heartbeat Index
+       |
+       v
+Mark Stale Riders OFFLINE
+       |
+       v
+Nearby Search Excludes Offline Riders
+```
+
+### Redis Key Structure
+
+| Key | Redis Structure | Member / Field | Score / Value | Purpose |
+|---|---|---|---|---|
+| `tomato:riders:geo` | `GEO` (`ZSET`) | `<riderId>` | `(lng, lat)` Web Mercator geohash | `GEOADD` / `GEOSEARCH` spatial queries |
+| `tomato:riders:last_seen` | `ZSET` | `<riderId>` | Server receive `epochMillis` | O(log N) expiry sweeps via `ZRANGEBYSCORE` |
+| `tomato:riders:availability` | `HASH` | `<riderId>` | `AVAILABLE \| BUSY \| OFFLINE` | Fast status filtering paired with fresh heartbeats |
+
+---
+
+## 3. Component Diagram (Phases 1–4 Implemented)
 
 ```mermaid
 flowchart TB
@@ -18,42 +62,37 @@ flowchart TB
     SecurityFilter --> UserCtrl["UserController (/api/users/me)"]
     SecurityFilter --> CustomerCtrl["CustomerController (/api/customers/me)"]
     SecurityFilter --> RestaurantCtrl["RestaurantController (/api/restaurants/me)"]
-    SecurityFilter --> RiderCtrl["RiderController (/api/riders/me)"]
-    SecurityFilter --> AdminCtrl["AdminController (/api/admin/*)"]
+    SecurityFilter --> RiderCtrl["RiderController (/api/riders/me*)"]
+    SecurityFilter --> RiderLocCtrl["RiderLocationController (POST /api/riders/{id}/location)"]
+    SecurityFilter --> AdminCtrl["AdminController + AdminRiderController (/api/admin/*)"]
     SecurityFilter --> OrderCtrl["OrderController (/api/orders/*)"]
     SecurityFilter --> PayCtrl["PaymentController (/api/payments/*)"]
 
-    AuthCtrl --> AuthSvc["AuthService"]
-    AuthSvc --> JwtSvc["JwtService"]
-    OrderCtrl --> OrderSvc["OrderService"]
-    OrderCtrl --> OrderStatusSvc["OrderStatusService"]
+    OrderCtrl --> OrderSvc["OrderService + OrderStatusService"]
+    OrderSvc --> PaymentPort["OrderPaymentEligibilityChecker"]
+    PaymentPort <|.. EligibilityImpl["DatabaseOrderPaymentEligibilityChecker"]
 
-    OrderSvc --> PricingSvc["OrderPricingService (BigDecimal)"]
-    OrderSvc --> HashSvc["OrderRequestHashService (SHA-256)"]
-    OrderSvc --> CreationTxSvc["OrderCreationTxService (REQUIRES_NEW)"]
+    PayCtrl --> PaymentSvc["PaymentService (MockPaymentProvider)"]
+    WebhookCtrl --> WebhookSvc["PaymentWebhookService (Raw-Body HMAC-SHA256)"]
 
-    OrderStatusSvc --> StateMachine["OrderStateMachine"]
-    OrderStatusSvc --> PaymentPort["OrderPaymentEligibilityChecker (Port)"]
-    PaymentPort <|.. EligibilityImpl["DatabaseOrderPaymentEligibilityChecker (com.tomato.payment)"]
+    RiderLocCtrl --> RiderLocSvc["RiderLocationService"]
+    RiderLocSvc --> LocStore["RedisRiderLocationStore (Atomic Lua)"]
+    AdminCtrl --> LocQuery["RedisRiderLocationQueryService (GEOSEARCH)"]
+    AdminCtrl --> EligSvc["DefaultRiderDispatchEligibilityService"]
+    Monitor["RiderOfflineMonitor (@Scheduled)"] --> OfflineSvc["RiderOfflineDetectionService"]
+    OfflineSvc --> LocStore
 
-    PayCtrl --> PaymentSvc["PaymentService"]
-    PaymentSvc --> MockProvider["MockPaymentProvider (PaymentProvider)"]
-    WebhookCtrl --> WebhookSvc["PaymentWebhookService"]
-    WebhookSvc --> SigSvc["WebhookSignatureService (Raw-Body HMAC-SHA256)"]
-    WebhookSvc --> WebhookTxSvc["WebhookProcessingTxService (REQUIRES_NEW)"]
-    WebhookSvc --> AuditSvc["WebhookAttemptAuditService (REQUIRES_NEW)"]
-
-    CreationTxSvc --> Postgres[("PostgreSQL 16 (Flyway V1 + V2 + V3)")]
-    OrderStatusSvc --> Postgres
+    OrderSvc --> Postgres[("PostgreSQL 16 (Flyway V1-V4)")]
     PaymentSvc --> Postgres
-    WebhookTxSvc --> Postgres
-    AuditSvc --> Postgres
-    EligibilityImpl --> Postgres
+    WebhookSvc --> Postgres
+    RiderLocSvc --> Postgres
+    OfflineSvc --> Postgres
+    LocStore --> Redis[("Redis 7 (GEO / ZSET / HASH)")]
 ```
 
 ---
 
-## 3. Database ER Diagram (`V1` + `V2` + `V3__payment_management.sql`)
+## 4. Database ER Diagram (`V1`–`V4__rider_management_extensions.sql`)
 
 ```mermaid
 erDiagram
@@ -90,8 +129,13 @@ erDiagram
         uuid id PK
         uuid user_id UK,FK
         integer capacity
+        integer assigned_order_count
+        varchar availability_status
+        boolean operationally_available
+        timestamptz last_seen_at
         boolean active
         timestamptz created_at
+        timestamptz updated_at
     }
 
     ORDERS {
@@ -187,7 +231,7 @@ erDiagram
 
 ---
 
-## 4. Order State Machine & Cancellation Policy
+## 5. Order State Machine & Cancellation Policy
 
 ```mermaid
 stateDiagram-v2
@@ -205,109 +249,22 @@ stateDiagram-v2
 
 ---
 
-## 5. Order Creation & Idempotency Flow
+## 6. Transaction, Concurrency & Redis Strategy
 
-```mermaid
-sequenceDiagram
-    actor Customer
-    participant Ctrl as OrderController
-    participant Coord as OrderService (Non-TX)
-    participant Tx as OrderCreationTxService (REQUIRES_NEW)
-    participant DB as PostgreSQL
-
-    Customer->>Ctrl: POST /api/orders + Idempotency-Key
-    Ctrl->>Coord: createOrder(key, request, principal)
-    Coord->>Coord: Server BigDecimal pricing + SHA-256 request_hash
-    Coord->>Tx: Fast-path readOnly lookup (customer_id, key)
-    alt Existing key found
-        Tx-->>Coord: Replay if hash matches, or 409 IDEMPOTENCY_CONFLICT
-    else New key
-        Coord->>Tx: createOrderAtomically() in REQUIRES_NEW TX
-        Tx->>DB: INSERT orders, order_items, history, order_idempotency
-        alt Concurrent unique constraint violation (23505)
-            DB-->>Tx: Rollback REQUIRES_NEW TX cleanly
-            Tx-->>Coord: DataIntegrityViolationException
-            Coord->>Tx: Fresh readOnly lookup on committed row
-            Tx-->>Coord: Replay order (same hash) or 409 conflict (different hash)
-        else Success
-            DB-->>Tx: Commit atomically
-            Tx-->>Coord: 201 Created OrderResponse
-        end
-    end
-```
+1. **High-Frequency Rider Telemetry (`RiderLocationService` + `RedisRiderLocationStore`):**
+   - `RiderLocationService.updateRiderLocation` executes a brief read-only PostgreSQL transaction to verify ownership and durable state, releases the DB connection before Redis I/O, and executes an atomic Lua script updating `tomato:riders:geo`, `tomato:riders:last_seen`, and `tomato:riders:availability` in one round-trip.
+   - PostgreSQL `riders.availability_status` is updated only when status transitions (e.g. `OFFLINE -> AVAILABLE`) using compare-and-set style guards so steady-state 5-second pings trigger zero PostgreSQL writes.
+   - If Redis is unreachable, `RedisRiderLocationStore` throws `ServiceUnavailableException` (`503 SERVICE_UNAVAILABLE`) without falling back to stale relational coordinates.
+2. **Offline Detection (`RiderOfflineDetectionService`):**
+   - Runs periodically using injectable `Clock` (`systemUtcClock` in prod) and an atomic Lua sweep over `ZRANGEBYSCORE tomato:riders:last_seen -inf cutoffEpochMs`, removing stale members from both `last_seen` and `geo`, marking Redis availability `OFFLINE`, and executing one batch PG `UPDATE` only when expired riders are found.
+   - Even before the sweep runs, `RedisRiderLocationQueryService` and `DefaultRiderDispatchEligibilityService` reject expired heartbeats in real time.
+3. **Order Idempotency, Status Locking & Payment Webhook Durability (Phases 2–3 Preserved):**
+   - `REQUIRES_NEW` transaction boundaries, `SELECT ... FOR UPDATE` row locks (orders locked before payments), partial unique `uq_payments_order_succeeded`, and raw-body HMAC-SHA256 verification remain intact.
 
 ---
 
-## 6. Payment Webhook Verification, Replay & Transaction Flow (Phase 3)
+## 7. Planned Future Modules (Not Yet Implemented)
 
-```mermaid
-sequenceDiagram
-    actor Provider as Payment Provider
-    participant Ctrl as PaymentWebhookController
-    participant Svc as PaymentWebhookService (Non-TX)
-    participant Sig as WebhookSignatureService
-    participant Tx as WebhookProcessingTxService (REQUIRES_NEW)
-    participant Audit as WebhookAttemptAuditService (REQUIRES_NEW)
-    participant DB as PostgreSQL
-
-    Provider->>Ctrl: POST /api/payments/webhook (raw byte[] + X-Signature)
-    Ctrl->>Svc: processWebhook(signatureHeader, rawBody)
-    Svc->>Sig: verifySignature(t, v1 over "<t>.<rawBody>", ±tolerance)
-    alt Missing / Malformed / Expired / Invalid HMAC
-        Sig-->>Svc: WebhookVerificationException
-        Svc->>Audit: Persist failure attempt (no secrets logged)
-        Svc-->>Ctrl: 401 INVALID_WEBHOOK_SIGNATURE
-    else Signature & Freshness Valid
-        Svc->>Svc: Parse JSON & Bean-Validate; compute SHA-256 payloadHash
-        Svc->>Tx: findExistingEvent(eventId)
-        alt Existing Event Found
-            alt Hash Mismatch
-                Svc->>Audit: Record PAYLOAD_CONFLICT
-                Svc-->>Ctrl: 409 WEBHOOK_PAYLOAD_CONFLICT
-            else Same Payload & PROCESSED
-                Svc->>Audit: Record DUPLICATE_ACKNOWLEDGED
-                Svc-->>Ctrl: 200 duplicate:true
-            end
-        else New Event ID
-            Svc->>Tx: claimAndProcessEvent() in REQUIRES_NEW TX
-            Tx->>DB: INSERT payment_webhook_events (PROCESSING)
-            Tx->>DB: Lock orders FOR UPDATE, then payments FOR UPDATE
-            Tx->>DB: Verify status=PLACED, amount & currency match -> SUCCEEDED + paid_at
-            Tx->>DB: UPDATE event PROCESSED & COMMIT
-            alt Concurrent Unique Constraint Violation
-                DB-->>Tx: Rollback REQUIRES_NEW cleanly
-                Svc->>Tx: Read committed winner -> return duplicate:true or 409 conflict
-            end
-            Svc->>Audit: Record PROCESSED / IGNORED_EVENT_TYPE
-            Svc-->>Ctrl: 200 acknowledged:true
-        end
-    end
-```
-
----
-
-## 7. Transaction & Concurrency Strategy
-
-1. **Idempotent Order Creation:**
-   - Outer `OrderService.createOrder` stays outside a Spring transaction so `OrderCreationTxService.createOrderAtomically` can run inside `Propagation.REQUIRES_NEW`.
-   - When concurrent identical requests race, PostgreSQL's unique index (`uq_orders_customer_idempotency` and `uq_order_idempotency_customer_key`) serializes the losers and rolls back their `REQUIRES_NEW` transaction without tainting an outer Hibernate session (`25P02`).
-   - `OrderService` catches `DataIntegrityViolationException` and performs a fresh `readOnly` lookup to return the committed winner order or throw `409 Conflict` if the payload hash differed.
-2. **Row-Locked Status Transitions (`OrderStatusService`):**
-   - Acquires PostgreSQL `SELECT ... FROM orders WHERE id = ? FOR UPDATE` (`LockModeType.PESSIMISTIC_WRITE`) solely on the `orders` row (no `JOIN FETCH` lock contention on `restaurants` or `customers`).
-   - Validates ownership/role, current status, `OrderStateMachine`, cancellation policy, and `OrderPaymentEligibilityChecker`, then updates `orders.status` (`saveAndFlush` so `@PreUpdate` updates `updated_at`) and inserts `order_status_history` in the same atomic transaction.
-3. **Webhook Idempotency & Deadlock Prevention:**
-   - Both `PaymentService.initiatePayment` and `WebhookProcessingTxService` acquire pessimistic locks in a consistent order (`orders` before `payments`) to eliminate circular lock deadlocks.
-   - Partial unique index `uq_payments_order_succeeded` enforces at most one `SUCCEEDED` payment per order in PostgreSQL, while `uq_payment_webhook_events_provider_event_id` enforces single-processing across concurrent deliveries.
-4. **Module Boundary & Dependency Direction:**
-   - `com.tomato.payment` depends on `com.tomato.order` (implementing `OrderPaymentEligibilityChecker` via `DatabaseOrderPaymentEligibilityChecker`), while `com.tomato.order` has zero dependency back on `com.tomato.payment`.
-5. **Authentication & Key Trade-Offs (Phase 1 Preserved):**
-   - UUID PKs prevent enumeration; UTC `TIMESTAMPTZ` avoids timezone drift; `open-in-view: false` prevents HikariCP pool starvation.
-
----
-
-## 8. Planned Future Modules (Not Yet Implemented)
-
-The following capabilities remain deferred to Phases 4–8:
-- **Phase 4+:** Trusted restaurant menu/catalogue price verification
-- **Phase 5–6:** Real-time rider telemetry (Redis geospatial), WebSocket updates, concurrent rider assignment, and `READY -> PICKED_UP -> DELIVERED` transitions
-- **Phase 7–8:** Kafka outbox/event streaming, AI customer support, and high-concurrency load verification
+The following capabilities remain deferred to Phases 5–8:
+- **Phase 5:** Concurrent dispatch engine, rider offers/acceptance, atomic `assigned_order_count` increments (`<= capacity`), and `READY -> PICKED_UP -> DELIVERED` transitions
+- **Phase 6+:** WebSockets, real-time tracking streams, Kafka event/outbox pipelines, trusted menu catalogue pricing, and AI customer support

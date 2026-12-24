@@ -4,15 +4,17 @@ Tomato Live is a high-reliability food delivery backend built to scale to **50,0
 
 - **Phase 1** established the modular monolith, PostgreSQL + Flyway schema governance, stateless JWT authentication, BCrypt password hashing, RBAC, request validation, uniform API envelopes, and OpenAPI/Swagger (`/docs`).
 - **Phase 2** added **Order Management, State Machine & Idempotency**: idempotent order placement (`POST /api/orders`), server-authoritative `BigDecimal` pricing, item snapshots, locked order lifecycle transitions (`POST /api/orders/{id}/status`), chronological status history, and a payment eligibility boundary.
-- **Phase 3** adds **Payment Webhook, HMAC Verification & Replay Protection**: PostgreSQL-backed `V3__payment_management.sql` (`payments`, `payment_webhook_events`, `payment_webhook_attempts`), mock payment initiation (`POST /api/payments/initiate`), raw-body HMAC-SHA256 webhook verification (`POST /api/payments/webhook`), timestamp replay protection, durable event idempotency, and live PostgreSQL `OrderPaymentEligibilityChecker` integration.
+- **Phase 3** added **Payment Webhook, HMAC Verification & Replay Protection**: PostgreSQL-backed `V3__payment_management.sql` (`payments`, `payment_webhook_events`, `payment_webhook_attempts`), mock payment initiation (`POST /api/payments/initiate`), raw-body HMAC-SHA256 webhook verification (`POST /api/payments/webhook`), timestamp replay protection, durable event idempotency, and live PostgreSQL `OrderPaymentEligibilityChecker` integration.
+- **Phase 4** adds **Rider Management, Redis GEO, Location Ingestion & Offline Detection**: additive `V4__rider_management_extensions.sql`, `POST /api/riders/{id}/location`, `PATCH /api/riders/me/availability`, atomic Redis 7 Lua scripts across `tomato:riders:geo`, `tomato:riders:last_seen`, and `tomato:riders:availability`, background 60s offline detection, `RiderLocationQueryService` (`GEOSEARCH`), and `RiderDispatchEligibilityService`.
 
 ---
 
 ## Technology Stack
 
 - **Language & Runtime:** Java 21
-- **Framework:** Spring Boot 3.5.7 (Web, Security, Data JPA, Validation, Actuator)
+- **Framework:** Spring Boot 3.5.7 (Web, Security, Data JPA, Data Redis, Scheduling, Validation, Actuator)
 - **Database & Migrations:** PostgreSQL 16 + Flyway (`11.7.2`) + HikariCP
+- **Spatial & Heartbeat Store:** Redis 7 + Lettuce (`GEOADD`, `GEOSEARCH`, `ZSET`, `HASH`, Lua)
 - **Security & Auth:** Spring Security + JJWT (`0.12.7`, HMAC-SHA256) + BCrypt
 - **API Documentation:** Springdoc OpenAPI (`2.8.13`, Swagger UI at `/docs`)
 - **Build & Testing:** Maven / Maven Wrapper, JUnit 5, Mockito, Testcontainers (PostgreSQL)
@@ -33,8 +35,10 @@ com.tomato
 ├── user/         # User entity, Role enum, UserRepository, UserService, UserController, user DTOs
 ├── customer/     # Customer entity, CustomerRepository, CustomerService, CustomerController, DTOs
 ├── restaurant/   # Restaurant entity, RestaurantRepository, RestaurantService, RestaurantController, DTOs
-├── rider/        # Rider entity, RiderRepository, RiderService, RiderController, DTOs
-├── admin/        # AdminBootstrapRunner, AdminBootstrapService, AdminService, AdminController, DTOs
+├── rider/        # Rider entity, RiderAvailabilityStatus, RiderLocationService, RedisRiderLocationStore,
+│                 # RiderLocationQueryService, RiderDispatchEligibilityService, RiderOfflineDetectionService,
+│                 # RiderOfflineMonitor, RiderController, RiderLocationController, DTOs
+├── admin/        # AdminBootstrapRunner, AdminBootstrapService, AdminService, AdminController, AdminRiderController, DTOs
 ├── order/        # Order, OrderItem, OrderStatusHistory, OrderIdempotency, OrderStateMachine, OrderPricingService,
 │                 # OrderRequestHashService, OrderCreationTxService, OrderService, OrderStatusService,
 │                 # OrderPaymentEligibilityChecker, OrderController
@@ -43,7 +47,7 @@ com.tomato
                   # DatabaseOrderPaymentEligibilityChecker, PaymentController, PaymentWebhookController
 ```
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for component, ER, idempotency, and state machine diagrams.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (and [ARCHITECTURE.md](ARCHITECTURE.md)) for component, ER, Redis GEO, offline monitor, idempotency, and state machine diagrams.
 
 ---
 
@@ -76,18 +80,25 @@ Required environment variables:
 | `ADMIN_PASSWORD` | Bootstrap admin password | Optional in `local`, mandatory in `prod` |
 | `PAYMENT_WEBHOOK_SECRET` | HMAC-SHA256 webhook signing secret | Required at startup (must not be placeholder in `prod`) |
 | `PAYMENT_WEBHOOK_TOLERANCE_SECONDS` | Webhook timestamp tolerance window | Positive integer seconds, default `300` (5 minutes) |
+| `REDIS_HOST` | Redis 7 host | Default `localhost` (`redis` in Docker Compose); required in `prod` |
+| `REDIS_PORT` | Redis 7 port | Default `6379` |
+| `REDIS_PASSWORD` | Redis password | Optional locally; empty if unauthenticated |
+| `RIDER_OFFLINE_THRESHOLD_SECONDS` | Seconds without ping before rider becomes `OFFLINE` | Default `60` |
+| `RIDER_MAX_AGE_SECONDS` | Maximum heartbeat age considered online/fresh | Default `60` |
+| `RIDER_SEARCH_RADIUS_KM` | Default `GEOSEARCH` dispatch candidate radius | Default `5` km |
+| `RIDER_OFFLINE_CHECK_INTERVAL_MS` | Background offline monitor sweep interval | Default `10000` ms |
 
 ---
 
 ## Running Locally
 
-### 1. Start PostgreSQL with Docker Compose
+### 1. Start PostgreSQL and Redis 7 with Docker Compose
 
 ```bash
-docker compose up -d postgres
+docker compose up -d postgres redis
 ```
 
-*(If host port `5432` is already in use locally, set `POSTGRES_PORT=5433` in `.env` and update `DATABASE_URL` accordingly.)*
+*(If host port `5432` or `6379` is already in use locally, set `POSTGRES_PORT` or `REDIS_PORT` in `.env` and update `DATABASE_URL` / `REDIS_PORT` accordingly.)*
 
 ### 2. Start the Spring Boot Application
 
@@ -101,7 +112,7 @@ On Windows PowerShell:
 .\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=local"
 ```
 
-Flyway automatically runs `V1__initial_schema.sql`, `V2__order_management.sql`, and `V3__payment_management.sql` on startup, and Hibernate verifies the schema (`ddl-auto: validate`).
+Flyway automatically runs `V1__initial_schema.sql`, `V2__order_management.sql`, `V3__payment_management.sql`, and `V4__rider_management_extensions.sql` on startup, and Hibernate verifies the schema (`ddl-auto: validate`).
 
 ### 3. Run the Full Stack via Docker Compose
 
@@ -231,6 +242,46 @@ PAYMENT_WEBHOOK_SECRET="<YOUR_WEBHOOK_SECRET>" ./scripts/sign-webhook.sh /tmp/we
 - **Idempotency & Conflicts:** Same `(id, raw SHA-256 hash)` within tolerance returns `200 OK` (`duplicate: true`); same `id` with a different payload returns `409 WEBHOOK_PAYLOAD_CONFLICT`.
 - **Strict Separation:** A verified `payment.succeeded` webhook updates `payments` to `SUCCEEDED` (`paid_at` recorded) and unlocks restaurant acceptance — it never automatically sets the order to `ACCEPTED` or assigns a rider.
 
+### Rider Location, Redis GEO & Offline Detection (Phase 4)
+
+#### Ingest Rider Location Heartbeat (`RIDER` own ID or `ADMIN`)
+```bash
+curl -X POST http://localhost:8080/api/riders/<RIDER_UUID>/location \
+  -H "Authorization: Bearer <RIDER_JWT>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "lat": 19.8762,
+    "lng": 75.3433,
+    "accuracy": 8.5,
+    "timestamp": "2026-12-24T12:00:00Z"
+  }'
+```
+
+- Server receive time is authoritative for heartbeat freshness (`last_seen`). Client `timestamp` is never trusted for online status.
+- Atomically updates `tomato:riders:geo` (`GEOADD`), `tomato:riders:last_seen` (`ZADD`), and `tomato:riders:availability` (`HSET`) via Lua without persisting 5-second pings to PostgreSQL.
+- Returns `503 SERVICE_UNAVAILABLE` if Redis is unavailable (no silent fallback to stale PostgreSQL coordinates).
+
+#### Toggle Operational Availability (`RIDER` only)
+```bash
+curl -X PATCH http://localhost:8080/api/riders/me/availability \
+  -H "Authorization: Bearer <RIDER_JWT>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "status": "BUSY"
+  }'
+```
+
+- Setting `AVAILABLE` without a fresh Redis heartbeat keeps effective `availabilityStatus` as `OFFLINE` until a valid location ping arrives.
+- Operationally unavailable or full-capacity riders keep updating coordinates without flipping to `AVAILABLE`.
+
+#### Search Nearby Available Riders (`ADMIN` inspection endpoint)
+```bash
+curl "http://localhost:8080/api/admin/riders/nearby?lat=19.8762&lng=75.3433&radiusKm=5&limit=20" \
+  -H "Authorization: Bearer <ADMIN_JWT>"
+```
+
+- Executes Redis 7 `GEOSEARCH`, verifies heartbeat freshness (`tomato.rider.location.max-age-seconds`), filters non-`AVAILABLE` riders, and confirms durable PostgreSQL `active`, `operationally_available`, and `assigned_order_count < capacity`.
+
 ---
 
 ## Running Tests
@@ -252,4 +303,5 @@ Full suite (unit tests + Testcontainers PostgreSQL integration tests):
 - **Phase 1 (Complete):** Repository foundation, PostgreSQL + Flyway schema, JWT authentication, BCrypt, RBAC, Admin bootstrap, Jakarta validation, standard API envelopes, OpenAPI `/docs`, Docker setup, and automated tests.
 - **Phase 2 (Complete):** Order entities & `V2__order_management.sql`, `BigDecimal` pricing calculation, deterministic SHA-256 idempotency + PostgreSQL unique constraints, pessimistic-locked state machine (`OrderStateMachine`), cancellation & payment eligibility boundaries, order endpoints, and concurrency/integration test suites.
 - **Phase 3 (Complete):** Mock payment initiation, `V3__payment_management.sql` (`payments`, `payment_webhook_events`, `payment_webhook_attempts`), raw-body HMAC-SHA256 webhook verification (`POST /api/payments/webhook`), timestamp tolerance replay protection, durable event idempotency, PostgreSQL `OrderPaymentEligibilityChecker` integration, and webhook security/concurrency tests.
-- **Planned (Phases 4–8):** Trusted menu catalogue integration, real-time rider location tracking & concurrent dispatch engine (Phase 5/6), Kafka/Redis eventing, WebSockets, and AI customer support.
+- **Phase 4 (Complete):** `V4__rider_management_extensions.sql`, `POST /api/riders/{id}/location`, `PATCH /api/riders/me/availability`, Redis 7 GEO/ZSET/HASH Lua integration, `RiderLocationQueryService` (`GEOSEARCH`), `RiderDispatchEligibilityService`, clock-driven 60s background offline monitor, `503` Redis outage handling, and PostgreSQL+Redis Testcontainers suites.
+- **Planned (Phases 5–8):** Concurrent rider offer/dispatch engine (`READY -> PICKED_UP -> DELIVERED`), trusted menu catalogue integration, Kafka eventing, WebSockets, and AI customer support.
