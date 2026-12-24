@@ -2,12 +2,14 @@ package com.tomato.rider.repository;
 
 import com.tomato.rider.entity.Rider;
 import com.tomato.rider.enums.RiderAvailabilityStatus;
+import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -18,6 +20,10 @@ public interface RiderRepository extends JpaRepository<Rider, UUID> {
 
     @Query("SELECT r FROM Rider r JOIN FETCH r.user WHERE r.id = :id")
     Optional<Rider> findWithUserById(@Param("id") UUID id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT r FROM Rider r JOIN FETCH r.user WHERE r.id = :id")
+    Optional<Rider> findWithUserByIdForUpdate(@Param("id") UUID id);
 
     @Query("SELECT r FROM Rider r JOIN FETCH r.user WHERE r.user.id = :userId")
     Optional<Rider> findWithUserByUserId(@Param("userId") UUID userId);

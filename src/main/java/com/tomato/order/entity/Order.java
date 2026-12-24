@@ -3,6 +3,7 @@ package com.tomato.order.entity;
 import com.tomato.customer.entity.Customer;
 import com.tomato.order.enums.OrderStatus;
 import com.tomato.restaurant.entity.Restaurant;
+import com.tomato.rider.entity.Rider;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -62,6 +63,16 @@ public class Order {
 
     @Column(name = "idempotency_key", nullable = false, length = 128)
     private String idempotencyKey;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "assigned_rider_id")
+    private Rider assignedRider;
+
+    @Column(name = "assigned_at")
+    private Instant assignedAt;
+
+    @Column(name = "capacity_released", nullable = false)
+    private boolean capacityReleased = false;
 
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("id ASC")
@@ -157,6 +168,30 @@ public class Order {
 
     public String getIdempotencyKey() {
         return idempotencyKey;
+    }
+
+    public Rider getAssignedRider() {
+        return assignedRider;
+    }
+
+    public void setAssignedRider(Rider assignedRider) {
+        this.assignedRider = assignedRider;
+    }
+
+    public Instant getAssignedAt() {
+        return assignedAt;
+    }
+
+    public void setAssignedAt(Instant assignedAt) {
+        this.assignedAt = assignedAt;
+    }
+
+    public boolean isCapacityReleased() {
+        return capacityReleased;
+    }
+
+    public void setCapacityReleased(boolean capacityReleased) {
+        this.capacityReleased = capacityReleased;
     }
 
     public List<OrderItem> getItems() {

@@ -1,0 +1,14 @@
+package com.tomato.dispatch.enums;
+
+public enum DispatchHistoryEventType {
+    WORKFLOW_CREATED,
+    OFFER_CREATED,
+    OFFER_ACCEPTED,
+    OFFER_REJECTED,
+    OFFER_EXPIRED,
+    OFFER_CANCELLED,
+    WORKFLOW_EXHAUSTED,
+    WORKFLOW_RETRY,
+    WORKFLOW_CANCELLED,
+    DISPATCH_SKIPPED
+}

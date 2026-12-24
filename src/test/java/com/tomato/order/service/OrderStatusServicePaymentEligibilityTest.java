@@ -47,6 +47,8 @@ class OrderStatusServicePaymentEligibilityTest {
     private RestaurantRepository restaurantRepository;
     @Mock
     private OrderPaymentEligibilityChecker paymentEligibilityChecker;
+    @Mock
+    private OrderDispatchHook orderDispatchHook;
 
     private OrderStatusService orderStatusService;
 
@@ -67,6 +69,7 @@ class OrderStatusServicePaymentEligibilityTest {
                 new OrderStateMachine(),
                 paymentEligibilityChecker,
                 OrderPolicyProperties.defaults(),
+                orderDispatchHook,
                 new OrderMapper()
         );
 

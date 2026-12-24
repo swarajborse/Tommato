@@ -1,6 +1,7 @@
 package com.tomato.config;
 
 import com.tomato.admin.bootstrap.AdminBootstrapProperties;
+import com.tomato.dispatch.config.DispatchProperties;
 import com.tomato.payment.security.PaymentWebhookProperties;
 import com.tomato.rider.config.RiderLocationProperties;
 import com.tomato.security.jwt.JwtProperties;
@@ -22,19 +23,22 @@ public class StartupSecretsValidator {
     private final AdminBootstrapProperties adminProperties;
     private final PaymentWebhookProperties paymentWebhookProperties;
     private final RiderLocationProperties riderLocationProperties;
+    private final DispatchProperties dispatchProperties;
 
     public StartupSecretsValidator(
             Environment environment,
             JwtProperties jwtProperties,
             AdminBootstrapProperties adminProperties,
             PaymentWebhookProperties paymentWebhookProperties,
-            RiderLocationProperties riderLocationProperties
+            RiderLocationProperties riderLocationProperties,
+            DispatchProperties dispatchProperties
     ) {
         this.environment = environment;
         this.jwtProperties = jwtProperties;
         this.adminProperties = adminProperties;
         this.paymentWebhookProperties = paymentWebhookProperties;
         this.riderLocationProperties = riderLocationProperties;
+        this.dispatchProperties = dispatchProperties;
     }
 
     @PostConstruct
@@ -54,6 +58,7 @@ public class StartupSecretsValidator {
             throw new IllegalStateException("PAYMENT_WEBHOOK_TOLERANCE_SECONDS must be positive");
         }
         validateRiderLocationConfiguration();
+        validateDispatchConfiguration();
 
         if (environment.acceptsProfiles(Profiles.of("prod"))) {
             if (isPlaceholder(jwtSecret)) {
@@ -90,6 +95,18 @@ public class StartupSecretsValidator {
                 || !StringUtils.hasText(riderLocationProperties.lastSeenKey())
                 || !StringUtils.hasText(riderLocationProperties.availabilityKey())) {
             throw new IllegalStateException("Rider location Redis keys must be non-blank");
+        }
+    }
+
+    private void validateDispatchConfiguration() {
+        if (!Double.isFinite(dispatchProperties.searchRadiusKm())
+                || dispatchProperties.searchRadiusKm() <= 0.0
+                || dispatchProperties.offerTimeoutSeconds() <= 0
+                || dispatchProperties.maxAttempts() <= 0
+                || dispatchProperties.outboxPollIntervalMs() <= 0
+                || dispatchProperties.expirationCheckIntervalMs() <= 0
+                || dispatchProperties.exhaustedRetryDelaySeconds() < 0) {
+            throw new IllegalStateException("Dispatch radius, timeout, attempt limit, and intervals must be valid");
         }
     }
 

@@ -93,3 +93,11 @@ tomato:
       geo-key: ${RIDER_GEO_KEY:tomato:riders:geo}
       last-seen-key: ${RIDER_LAST_SEEN_KEY:tomato:riders:last_seen}
       availability-key: ${RIDER_AVAILABILITY_KEY:tomato:riders:availability}
+  dispatch:
+    search-radius-km: ${DISPATCH_SEARCH_RADIUS_KM:5}
+    offer-timeout-seconds: ${DISPATCH_OFFER_TIMEOUT_SECONDS:30}
+    max-attempts: ${DISPATCH_MAX_ATTEMPTS:10}
+    outbox-poll-interval-ms: ${DISPATCH_OUTBOX_POLL_INTERVAL_MS:1000}
+    expiration-check-interval-ms: ${DISPATCH_EXPIRATION_CHECK_INTERVAL_MS:2000}
+    exhausted-retry-delay-seconds: ${DISPATCH_EXHAUSTED_RETRY_DELAY_SECONDS:30}
+    worker-enabled: ${DISPATCH_WORKER_ENABLED:true}

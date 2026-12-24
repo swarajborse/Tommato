@@ -33,6 +33,7 @@ public class OrderStatusService {
     private final OrderStateMachine orderStateMachine;
     private final OrderPaymentEligibilityChecker paymentEligibilityChecker;
     private final OrderPolicyProperties orderPolicyProperties;
+    private final OrderDispatchHook orderDispatchHook;
     private final OrderMapper orderMapper;
 
     public OrderStatusService(
@@ -43,6 +44,7 @@ public class OrderStatusService {
             OrderStateMachine orderStateMachine,
             OrderPaymentEligibilityChecker paymentEligibilityChecker,
             OrderPolicyProperties orderPolicyProperties,
+            OrderDispatchHook orderDispatchHook,
             OrderMapper orderMapper
     ) {
         this.orderRepository = orderRepository;
@@ -52,6 +54,7 @@ public class OrderStatusService {
         this.orderStateMachine = orderStateMachine;
         this.paymentEligibilityChecker = paymentEligibilityChecker;
         this.orderPolicyProperties = orderPolicyProperties;
+        this.orderDispatchHook = orderDispatchHook;
         this.orderMapper = orderMapper;
     }
 
@@ -87,6 +90,12 @@ public class OrderStatusService {
         orderStatusHistoryRepository.save(
                 new OrderStatusHistory(savedOrder, currentStatus, targetStatus, principal.getId(), normalizedReason)
         );
+
+        if (targetStatus == OrderStatus.READY) {
+            orderDispatchHook.onOrderReady(savedOrder);
+        } else if (targetStatus == OrderStatus.CANCELLED) {
+            orderDispatchHook.onOrderCancelled(savedOrder, normalizedReason);
+        }
 
         // Initialize items inside transaction before mapping DTO
         savedOrder.getItems().size();

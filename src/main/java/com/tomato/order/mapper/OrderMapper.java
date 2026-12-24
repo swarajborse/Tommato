@@ -7,6 +7,7 @@ import com.tomato.order.entity.Order;
 import com.tomato.order.entity.OrderItem;
 import com.tomato.order.entity.OrderStatusHistory;
 import java.util.List;
+import java.util.UUID;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -17,6 +18,7 @@ public class OrderMapper {
                 .map(this::toOrderItemResponse)
                 .toList();
 
+        UUID assignedRiderId = order.getAssignedRider() != null ? order.getAssignedRider().getId() : null;
         return new OrderResponse(
                 order.getId(),
                 order.getStatus(),
@@ -27,6 +29,8 @@ public class OrderMapper {
                 order.getDeliveryAddress(),
                 order.getDeliveryLatitude(),
                 order.getDeliveryLongitude(),
+                assignedRiderId,
+                order.getAssignedAt(),
                 items,
                 order.getCreatedAt(),
                 order.getUpdatedAt()

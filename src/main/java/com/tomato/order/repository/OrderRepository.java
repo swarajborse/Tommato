@@ -12,7 +12,7 @@ import org.springframework.data.repository.query.Param;
 
 public interface OrderRepository extends JpaRepository<Order, UUID> {
 
-    @EntityGraph(attributePaths = {"items", "customer", "restaurant"})
+    @EntityGraph(attributePaths = {"items", "customer", "restaurant", "assignedRider"})
     Optional<Order> findWithItemsById(UUID id);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
