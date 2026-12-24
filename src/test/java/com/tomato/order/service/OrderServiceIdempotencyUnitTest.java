@@ -18,6 +18,7 @@ import com.tomato.order.mapper.OrderMapper;
 import com.tomato.order.repository.OrderRepository;
 import com.tomato.order.repository.OrderStatusHistoryRepository;
 import com.tomato.restaurant.repository.RestaurantRepository;
+import com.tomato.rider.repository.RiderRepository;
 import com.tomato.security.authentication.UserPrincipal;
 import com.tomato.user.entity.User;
 import com.tomato.user.enums.Role;
@@ -48,6 +49,8 @@ class OrderServiceIdempotencyUnitTest {
     private CustomerRepository customerRepository;
     @Mock
     private RestaurantRepository restaurantRepository;
+    @Mock
+    private RiderRepository riderRepository;
 
     private OrderService orderService;
     private UserPrincipal customerPrincipal;
@@ -63,6 +66,7 @@ class OrderServiceIdempotencyUnitTest {
                 historyRepository,
                 customerRepository,
                 restaurantRepository,
+                riderRepository,
                 new OrderMapper()
         );
 

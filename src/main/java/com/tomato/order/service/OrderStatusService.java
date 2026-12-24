@@ -16,6 +16,8 @@ import com.tomato.order.mapper.OrderMapper;
 import com.tomato.order.repository.OrderRepository;
 import com.tomato.order.repository.OrderStatusHistoryRepository;
 import com.tomato.restaurant.repository.RestaurantRepository;
+import com.tomato.rider.entity.Rider;
+import com.tomato.rider.repository.RiderRepository;
 import com.tomato.security.authentication.UserPrincipal;
 import com.tomato.user.enums.Role;
 import java.util.UUID;
@@ -30,6 +32,7 @@ public class OrderStatusService {
     private final OrderStatusHistoryRepository orderStatusHistoryRepository;
     private final CustomerRepository customerRepository;
     private final RestaurantRepository restaurantRepository;
+    private final RiderRepository riderRepository;
     private final OrderStateMachine orderStateMachine;
     private final OrderPaymentEligibilityChecker paymentEligibilityChecker;
     private final OrderPolicyProperties orderPolicyProperties;
@@ -41,6 +44,7 @@ public class OrderStatusService {
             OrderStatusHistoryRepository orderStatusHistoryRepository,
             CustomerRepository customerRepository,
             RestaurantRepository restaurantRepository,
+            RiderRepository riderRepository,
             OrderStateMachine orderStateMachine,
             OrderPaymentEligibilityChecker paymentEligibilityChecker,
             OrderPolicyProperties orderPolicyProperties,
@@ -51,6 +55,7 @@ public class OrderStatusService {
         this.orderStatusHistoryRepository = orderStatusHistoryRepository;
         this.customerRepository = customerRepository;
         this.restaurantRepository = restaurantRepository;
+        this.riderRepository = riderRepository;
         this.orderStateMachine = orderStateMachine;
         this.paymentEligibilityChecker = paymentEligibilityChecker;
         this.orderPolicyProperties = orderPolicyProperties;
@@ -65,9 +70,6 @@ public class OrderStatusService {
             UserPrincipal principal
     ) {
         Role callerRole = principal.getRole();
-        if (callerRole == Role.RIDER) {
-            throw new ForbiddenOperationException("Rider status transitions are not permitted in Phase 2");
-        }
 
         // Acquire PostgreSQL row-level write lock (SELECT ... FOR UPDATE) on orders row
         Order order = orderRepository.findByIdForUpdate(orderId)
@@ -95,6 +97,8 @@ public class OrderStatusService {
             orderDispatchHook.onOrderReady(savedOrder);
         } else if (targetStatus == OrderStatus.CANCELLED) {
             orderDispatchHook.onOrderCancelled(savedOrder, normalizedReason);
+        } else if (targetStatus == OrderStatus.DELIVERED) {
+            orderDispatchHook.onOrderDelivered(savedOrder);
         }
 
         // Initialize items inside transaction before mapping DTO
@@ -139,9 +143,21 @@ public class OrderStatusService {
                     throw new BadRequestException("Administrative status transitions require an audit reason");
                 }
             }
-            case RIDER -> throw new ForbiddenOperationException(
-                    "Rider status transitions are not permitted in Phase 2"
-            );
+            case RIDER -> {
+                Rider callerRider = riderRepository.findByUserId(principal.getId())
+                        .orElseThrow(() -> new ForbiddenOperationException("Rider profile not found"));
+                if (order.getAssignedRider() == null
+                        || !order.getAssignedRider().getId().equals(callerRider.getId())) {
+                    throw new ForbiddenOperationException(
+                            "Only the assigned rider may transition pickup or delivery status for this order"
+                    );
+                }
+                if (targetStatus != OrderStatus.PICKED_UP && targetStatus != OrderStatus.DELIVERED) {
+                    throw new ForbiddenOperationException(
+                            "Riders may only transition assigned orders to PICKED_UP or DELIVERED"
+                    );
+                }
+            }
         }
     }
 
@@ -161,9 +177,11 @@ public class OrderStatusService {
         }
 
         if (targetStatus == OrderStatus.PICKED_UP || targetStatus == OrderStatus.DELIVERED) {
-            throw new InvalidOrderStateTransitionException(
-                    "Transition to " + targetStatus + " requires rider dispatch assignment (Phase 5)"
-            );
+            if (order.getAssignedRider() == null) {
+                throw new InvalidOrderStateTransitionException(
+                        "Transition to " + targetStatus + " requires an assigned rider"
+                );
+            }
         }
 
         if (targetStatus == OrderStatus.CANCELLED) {

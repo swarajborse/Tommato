@@ -1,6 +1,7 @@
 package com.tomato.order.service;
 
 import com.tomato.common.exception.BadRequestException;
+import com.tomato.common.exception.ForbiddenOperationException;
 import com.tomato.common.exception.ResourceNotFoundException;
 import com.tomato.customer.repository.CustomerRepository;
 import com.tomato.order.dto.CreateOrderRequest;
@@ -11,6 +12,7 @@ import com.tomato.order.mapper.OrderMapper;
 import com.tomato.order.repository.OrderRepository;
 import com.tomato.order.repository.OrderStatusHistoryRepository;
 import com.tomato.restaurant.repository.RestaurantRepository;
+import com.tomato.rider.repository.RiderRepository;
 import com.tomato.security.authentication.UserPrincipal;
 import com.tomato.user.enums.Role;
 import java.util.List;
@@ -34,6 +36,7 @@ public class OrderService {
     private final OrderStatusHistoryRepository orderStatusHistoryRepository;
     private final CustomerRepository customerRepository;
     private final RestaurantRepository restaurantRepository;
+    private final RiderRepository riderRepository;
     private final OrderMapper orderMapper;
 
     public OrderService(
@@ -44,6 +47,7 @@ public class OrderService {
             OrderStatusHistoryRepository orderStatusHistoryRepository,
             CustomerRepository customerRepository,
             RestaurantRepository restaurantRepository,
+            RiderRepository riderRepository,
             OrderMapper orderMapper
     ) {
         this.orderPricingService = orderPricingService;
@@ -53,6 +57,7 @@ public class OrderService {
         this.orderStatusHistoryRepository = orderStatusHistoryRepository;
         this.customerRepository = customerRepository;
         this.restaurantRepository = restaurantRepository;
+        this.riderRepository = riderRepository;
         this.orderMapper = orderMapper;
     }
 
@@ -128,6 +133,15 @@ public class OrderService {
                 throw new ResourceNotFoundException("Order not found");
             }
             return;
+        }
+        if (role == Role.RIDER) {
+            UUID riderId = riderRepository.findByUserId(principal.getId())
+                    .map(r -> r.getId())
+                    .orElseThrow(() -> new ForbiddenOperationException("Rider profile not found"));
+            if (order.getAssignedRider() != null && order.getAssignedRider().getId().equals(riderId)) {
+                return;
+            }
+            throw new ForbiddenOperationException("Riders may only view orders assigned to them");
         }
         throw new ResourceNotFoundException("Order not found");
     }
