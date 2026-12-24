@@ -75,3 +75,14 @@ app:
     webhook:
       secret: ${PAYMENT_WEBHOOK_SECRET:}
       tolerance-seconds: ${PAYMENT_WEBHOOK_TOLERANCE_SECONDS:300}
+
+tomato:
+  rider:
+    location:
+      offline-threshold-seconds: ${RIDER_OFFLINE_THRESHOLD_SECONDS:60}
+      max-age-seconds: ${RIDER_MAX_AGE_SECONDS:60}
+      search-radius-km: ${RIDER_SEARCH_RADIUS_KM:5}
+      offline-check-interval-ms: ${RIDER_OFFLINE_CHECK_INTERVAL_MS:10000}
+      geo-key: ${RIDER_GEO_KEY:tomato:riders:geo}
+      last-seen-key: ${RIDER_LAST_SEEN_KEY:tomato:riders:last_seen}
+      availability-key: ${RIDER_AVAILABILITY_KEY:tomato:riders:availability}
