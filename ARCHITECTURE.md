@@ -4,7 +4,42 @@
 
 Tomato Live is architected as a **package-by-feature modular monolith** targeting 50,000 daily orders, 100+ concurrent riders, and 300 simultaneous dispatch requests in a single city.
 
-Domain modules (`user`, `customer`, `restaurant`, `rider`, `admin`, `order`, `payment`) remain isolated behind explicit package boundaries and interfaces (`OrderPaymentEligibilityChecker` for payments; `RiderLocationQueryService` and `RiderDispatchEligibilityService` for future Phase 5 dispatch).
+Domain modules (`user`, `customer`, `restaurant`, `rider`, `admin`, `order`, `payment`, `dispatch`) remain isolated behind explicit package boundaries and interfaces (`OrderPaymentEligibilityChecker` for payments; `OrderDispatchHook` between `order` and `dispatch`; `RiderLocationQueryService`, `RiderLocationStore`, and `RiderDispatchEligibilityService` between `dispatch` and `rider`).
+
+---
+
+## 1A. Asynchronous Dispatch Engine Sequence (Phase 5)
+
+```text
+Restaurant
+    |
+    | Order becomes READY
+    v
+Order Service
+    |
+    | Save READY + Outbox Event
+    v
+Database
+    |
+    v
+Async Dispatch Worker
+    |
+    | Find nearest eligible rider
+    v
+Redis GEO + Rider Service
+    |
+    v
+Create 30-second Offer
+    |
+    v
+Rider
+    |
+    +---- Accept ----> Atomic Assignment Transaction
+    |
+    +---- Reject ----> Next Rider
+    |
+    +---- Timeout ---> Expire Offer ---> Next Rider
+```
 
 ---
 
@@ -52,7 +87,7 @@ Nearby Search Excludes Offline Riders
 
 ---
 
-## 3. Component Diagram (Phases 1–4 Implemented)
+## 3. Component Diagram (Phases 1–5 Implemented)
 
 ```mermaid
 flowchart TB
@@ -64,35 +99,47 @@ flowchart TB
     SecurityFilter --> RestaurantCtrl["RestaurantController (/api/restaurants/me)"]
     SecurityFilter --> RiderCtrl["RiderController (/api/riders/me*)"]
     SecurityFilter --> RiderLocCtrl["RiderLocationController (POST /api/riders/{id}/location)"]
-    SecurityFilter --> AdminCtrl["AdminController + AdminRiderController (/api/admin/*)"]
+    SecurityFilter --> OfferCtrl["RiderOfferController (/api/riders/{id}/offers*)"]
+    SecurityFilter --> AdminCtrl["AdminController + AdminRiderController + AdminDispatchController (/api/admin/*)"]
     SecurityFilter --> OrderCtrl["OrderController (/api/orders/*)"]
     SecurityFilter --> PayCtrl["PaymentController (/api/payments/*)"]
 
     OrderCtrl --> OrderSvc["OrderService + OrderStatusService"]
     OrderSvc --> PaymentPort["OrderPaymentEligibilityChecker"]
     PaymentPort <|.. EligibilityImpl["DatabaseOrderPaymentEligibilityChecker"]
+    OrderSvc --> DispatchPort["OrderDispatchHook"]
+    DispatchPort <|.. DispatchHookImpl["DefaultOrderDispatchHook"]
 
     PayCtrl --> PaymentSvc["PaymentService (MockPaymentProvider)"]
     WebhookCtrl --> WebhookSvc["PaymentWebhookService (Raw-Body HMAC-SHA256)"]
 
     RiderLocCtrl --> RiderLocSvc["RiderLocationService"]
     RiderLocSvc --> LocStore["RedisRiderLocationStore (Atomic Lua)"]
-    AdminCtrl --> LocQuery["RedisRiderLocationQueryService (GEOSEARCH)"]
-    AdminCtrl --> EligSvc["DefaultRiderDispatchEligibilityService"]
+    DispatchHookImpl --> WorkflowSvc["DispatchWorkflowService (Transactional Outbox)"]
+    OutboxListener["DispatchOutboxListener (@Async AFTER_COMMIT)"] --> WorkerSvc["DispatchWorkerService"]
+    WorkerScheduler["DispatchWorkerScheduler (SKIP LOCKED)"] --> WorkerSvc
+    ExpScheduler["DispatchExpirationScheduler"] --> ExpSvc["DispatchExpirationService"]
+    ExpSvc --> WorkerSvc
+    WorkerSvc --> LocQuery["RedisRiderLocationQueryService (GEOSEARCH)"]
+    OfferCtrl --> OfferSvc["RiderOfferService"]
     Monitor["RiderOfflineMonitor (@Scheduled)"] --> OfflineSvc["RiderOfflineDetectionService"]
     OfflineSvc --> LocStore
 
-    OrderSvc --> Postgres[("PostgreSQL 16 (Flyway V1-V4)")]
+    OrderSvc --> Postgres[("PostgreSQL 16 (Flyway V1-V5)")]
     PaymentSvc --> Postgres
     WebhookSvc --> Postgres
     RiderLocSvc --> Postgres
+    WorkflowSvc --> Postgres
+    WorkerSvc --> Postgres
+    OfferSvc --> Postgres
+    ExpSvc --> Postgres
     OfflineSvc --> Postgres
     LocStore --> Redis[("Redis 7 (GEO / ZSET / HASH)")]
 ```
 
 ---
 
-## 4. Database ER Diagram (`V1`–`V4__rider_management_extensions.sql`)
+## 4. Database ER Diagram (`V1`–`V5__dispatch_engine.sql`)
 
 ```mermaid
 erDiagram
@@ -142,6 +189,7 @@ erDiagram
         uuid id PK
         uuid customer_id FK
         uuid restaurant_id FK
+        uuid assigned_rider_id FK
         varchar status
         numeric total
         varchar currency
@@ -149,6 +197,8 @@ erDiagram
         double delivery_latitude
         double delivery_longitude
         varchar idempotency_key
+        timestamptz assigned_at
+        boolean capacity_released
         timestamptz created_at
         timestamptz updated_at
     }
@@ -216,17 +266,74 @@ erDiagram
         timestamptz created_at
     }
 
+    DISPATCH_WORKFLOWS {
+        uuid id PK
+        uuid order_id UK,FK
+        varchar status
+        integer current_attempt
+        integer max_attempts
+        uuid assigned_rider_id FK
+        timestamptz round_started_at
+        timestamptz next_retry_at
+        varchar last_failure_reason
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    DISPATCH_OFFERS {
+        uuid id PK
+        uuid workflow_id FK
+        uuid order_id FK
+        uuid rider_id FK
+        varchar status
+        integer attempt_number
+        timestamptz created_at
+        timestamptz expires_at
+        timestamptz responded_at
+    }
+
+    DISPATCH_OUTBOX_EVENTS {
+        uuid id PK
+        uuid order_id FK
+        varchar event_type
+        varchar dedupe_key UK
+        varchar status
+        integer retry_count
+        timestamptz next_attempt_at
+        timestamptz locked_until
+        varchar last_error
+        timestamptz created_at
+        timestamptz processed_at
+    }
+
+    DISPATCH_HISTORY {
+        uuid id PK
+        uuid workflow_id FK
+        uuid order_id FK
+        uuid offer_id
+        uuid rider_id
+        varchar event_type
+        varchar details
+        timestamptz created_at
+    }
+
     USERS ||--o| CUSTOMERS : "has profile"
     USERS ||--o| RESTAURANTS : "owns profile"
     USERS ||--o| RIDERS : "operates as"
     CUSTOMERS ||--o{ ORDERS : "places"
     RESTAURANTS ||--o{ ORDERS : "receives"
+    RIDERS ||--o{ ORDERS : "assigned to"
     ORDERS ||--|{ ORDER_ITEMS : "contains snapshot"
     ORDERS ||--o{ ORDER_STATUS_HISTORY : "records audit"
     USERS ||--o{ ORDER_STATUS_HISTORY : "changed by"
     CUSTOMERS ||--o{ ORDER_IDEMPOTENCY : "scopes key"
     ORDERS ||--o{ ORDER_IDEMPOTENCY : "binds result"
     ORDERS ||--o{ PAYMENTS : "settles via"
+    ORDERS ||--o| DISPATCH_WORKFLOWS : "tracks dispatch"
+    DISPATCH_WORKFLOWS ||--o{ DISPATCH_OFFERS : "emits"
+    RIDERS ||--o{ DISPATCH_OFFERS : "receives"
+    ORDERS ||--o{ DISPATCH_OUTBOX_EVENTS : "enqueues"
+    DISPATCH_WORKFLOWS ||--o{ DISPATCH_HISTORY : "audits"
 ```
 
 ---
@@ -240,9 +347,9 @@ stateDiagram-v2
     PLACED --> CANCELLED: CUSTOMER / ADMIN
     ACCEPTED --> READY: RESTAURANT / ADMIN
     ACCEPTED --> CANCELLED: CUSTOMER (policy) / ADMIN
-    READY --> PICKED_UP: Phase 5 Dispatch (deferred)
-    READY --> CANCELLED: ADMIN before dispatch (CUSTOMER forbidden)
-    PICKED_UP --> DELIVERED: Phase 5 Dispatch (deferred)
+    READY --> PICKED_UP: Assigned RIDER (or ADMIN with assigned rider)
+    READY --> CANCELLED: ADMIN before/during dispatch (cancels workflow + releases slot)
+    PICKED_UP --> DELIVERED: Assigned RIDER (releases rider capacity once)
     DELIVERED --> [*]
     CANCELLED --> [*]
 ```
@@ -251,20 +358,28 @@ stateDiagram-v2
 
 ## 6. Transaction, Concurrency & Redis Strategy
 
-1. **High-Frequency Rider Telemetry (`RiderLocationService` + `RedisRiderLocationStore`):**
+1. **Asynchronous Dispatch & Outbox Delivery (`DispatchWorkflowService` + `DispatchWorkerService`):**
+   - `OrderStatusService` transitions to `READY` and inserts `dispatch_workflows` + `dispatch_outbox_events` (`ORDER_READY:{orderId}`) in the **same PostgreSQL ACID transaction**.
+   - `@TransactionalEventListener(AFTER_COMMIT)` triggers `@Async("dispatchTaskExecutor")` immediately without holding HTTP threads; a `@Scheduled` `FOR UPDATE SKIP LOCKED` poller recovers any missed or crashed events.
+   - `DispatchWorkerService` never holds PostgreSQL row locks while calling Redis `GEOSEARCH`: Step 1 performs a short read-only precheck; Redis discovery executes outside any transaction; Step 2 locks in global order **`orders -> dispatch_workflows -> dispatch_offers -> riders`** and re-validates eligibility before creating a 30-second `PENDING` offer.
+2. **Offer Acceptance, Expiration & Capacity Safety (`RiderOfferService` + `DispatchExpirationService`):**
+   - PostgreSQL enforces partial unique constraints (`uq_dispatch_offers_one_pending_per_order`, `uq_dispatch_offers_one_accepted_per_order`) plus `CHECK (assigned_order_count <= capacity)`.
+   - `RiderOfferService.acceptOffer` checks Redis online freshness first, then acquires row locks in `orders -> dispatch_workflows -> dispatch_offers -> riders` order, validates `now < expires_at`, `READY`, `assigned_rider_id IS NULL`, `PAID`, and capacity, and updates order assignment + rider count + workflow status + `DispatchHistory` atomically.
+   - `DispatchExpirationService` expires timed-out offers (`EXPIRED`) and enqueues `OFFER_EXPIRED:{offerId}` outbox events to cascade to the next nearest eligible rider; late acceptance returns `409 OFFER_EXPIRED` even before background expiration runs.
+   - `DefaultOrderDispatchHook.onOrderDelivered` (and `onOrderCancelled`) decrements `assigned_order_count` guarded by `orders.capacity_released = false` so duplicate requests never over-release capacity.
+3. **High-Frequency Rider Telemetry (`RiderLocationService` + `RedisRiderLocationStore`):**
    - `RiderLocationService.updateRiderLocation` executes a brief read-only PostgreSQL transaction to verify ownership and durable state, releases the DB connection before Redis I/O, and executes an atomic Lua script updating `tomato:riders:geo`, `tomato:riders:last_seen`, and `tomato:riders:availability` in one round-trip.
    - PostgreSQL `riders.availability_status` is updated only when status transitions (e.g. `OFFLINE -> AVAILABLE`) using compare-and-set style guards so steady-state 5-second pings trigger zero PostgreSQL writes.
    - If Redis is unreachable, `RedisRiderLocationStore` throws `ServiceUnavailableException` (`503 SERVICE_UNAVAILABLE`) without falling back to stale relational coordinates.
 2. **Offline Detection (`RiderOfflineDetectionService`):**
    - Runs periodically using injectable `Clock` (`systemUtcClock` in prod) and an atomic Lua sweep over `ZRANGEBYSCORE tomato:riders:last_seen -inf cutoffEpochMs`, removing stale members from both `last_seen` and `geo`, marking Redis availability `OFFLINE`, and executing one batch PG `UPDATE` only when expired riders are found.
    - Even before the sweep runs, `RedisRiderLocationQueryService` and `DefaultRiderDispatchEligibilityService` reject expired heartbeats in real time.
-3. **Order Idempotency, Status Locking & Payment Webhook Durability (Phases 2–3 Preserved):**
+4. **Order Idempotency, Status Locking & Payment Webhook Durability (Phases 2–3 Preserved):**
    - `REQUIRES_NEW` transaction boundaries, `SELECT ... FOR UPDATE` row locks (orders locked before payments), partial unique `uq_payments_order_succeeded`, and raw-body HMAC-SHA256 verification remain intact.
 
 ---
 
 ## 7. Planned Future Modules (Not Yet Implemented)
 
-The following capabilities remain deferred to Phases 5–8:
-- **Phase 5:** Concurrent dispatch engine, rider offers/acceptance, atomic `assigned_order_count` increments (`<= capacity`), and `READY -> PICKED_UP -> DELIVERED` transitions
-- **Phase 6+:** WebSockets, real-time tracking streams, Kafka event/outbox pipelines, trusted menu catalogue pricing, and AI customer support
+The following capabilities remain deferred to Phases 6–8:
+- **Phase 6+:** WebSockets/live tracking push, notifications, Kafka event streaming integration, trusted menu catalogue pricing, and AI customer support

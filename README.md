@@ -5,7 +5,8 @@ Tomato Live is a high-reliability food delivery backend built to scale to **50,0
 - **Phase 1** established the modular monolith, PostgreSQL + Flyway schema governance, stateless JWT authentication, BCrypt password hashing, RBAC, request validation, uniform API envelopes, and OpenAPI/Swagger (`/docs`).
 - **Phase 2** added **Order Management, State Machine & Idempotency**: idempotent order placement (`POST /api/orders`), server-authoritative `BigDecimal` pricing, item snapshots, locked order lifecycle transitions (`POST /api/orders/{id}/status`), chronological status history, and a payment eligibility boundary.
 - **Phase 3** added **Payment Webhook, HMAC Verification & Replay Protection**: PostgreSQL-backed `V3__payment_management.sql` (`payments`, `payment_webhook_events`, `payment_webhook_attempts`), mock payment initiation (`POST /api/payments/initiate`), raw-body HMAC-SHA256 webhook verification (`POST /api/payments/webhook`), timestamp replay protection, durable event idempotency, and live PostgreSQL `OrderPaymentEligibilityChecker` integration.
-- **Phase 4** adds **Rider Management, Redis GEO, Location Ingestion & Offline Detection**: additive `V4__rider_management_extensions.sql`, `POST /api/riders/{id}/location`, `PATCH /api/riders/me/availability`, atomic Redis 7 Lua scripts across `tomato:riders:geo`, `tomato:riders:last_seen`, and `tomato:riders:availability`, background 60s offline detection, `RiderLocationQueryService` (`GEOSEARCH`), and `RiderDispatchEligibilityService`.
+- **Phase 4** added **Rider Management, Redis GEO, Location Ingestion & Offline Detection**: additive `V4__rider_management_extensions.sql`, `POST /api/riders/{id}/location`, `PATCH /api/riders/me/availability`, atomic Redis 7 Lua scripts across `tomato:riders:geo`, `tomato:riders:last_seen`, and `tomato:riders:availability`, background 60s offline detection, `RiderLocationQueryService` (`GEOSEARCH`), and `RiderDispatchEligibilityService`.
+- **Phase 5** adds **Asynchronous Dispatch Engine, Rider Offers & Concurrency Safety**: transactional outbox (`V5__dispatch_engine.sql`), `@TransactionalEventListener(AFTER_COMMIT)` `@Async` dispatch worker + `FOR UPDATE SKIP LOCKED` recovery poller, Redis GEO nearest-rider candidate discovery, 30s configurable rider offers (`GET /api/riders/{id}/offers`, `POST /api/riders/{id}/offers/{offerId}/accept`, `POST /api/riders/{id}/offers/{offerId}/reject`), strict PostgreSQL lock ordering (`orders -> dispatch_workflows -> dispatch_offers -> riders`) with partial unique indexes, offer expiration cascade, assigned-rider `PICKED_UP -> DELIVERED` capacity release, and Micrometer `tomato.dispatch.*` observability metrics.
 
 ---
 
@@ -41,7 +42,11 @@ com.tomato
 ├── admin/        # AdminBootstrapRunner, AdminBootstrapService, AdminService, AdminController, AdminRiderController, DTOs
 ├── order/        # Order, OrderItem, OrderStatusHistory, OrderIdempotency, OrderStateMachine, OrderPricingService,
 │                 # OrderRequestHashService, OrderCreationTxService, OrderService, OrderStatusService,
-│                 # OrderPaymentEligibilityChecker, OrderController
+│                 # OrderPaymentEligibilityChecker, OrderDispatchHook, OrderController
+├── dispatch/     # DispatchWorkflow, DispatchOffer, DispatchOutboxEvent, DispatchHistory, DispatchWorkflowService,
+│                 # DispatchWorkerService, DispatchExpirationService, RiderOfferService, DefaultOrderDispatchHook,
+│                 # DispatchOutboxListener, DispatchWorkerScheduler, DispatchExpirationScheduler,
+│                 # RiderOfferController, AdminDispatchController, DispatchMetrics
 └── payment/      # Payment, PaymentWebhookEvent, PaymentWebhookAttempt, MockPaymentProvider, PaymentService,
                   # WebhookSignatureService, PaymentWebhookService, WebhookProcessingTxService,
                   # DatabaseOrderPaymentEligibilityChecker, PaymentController, PaymentWebhookController
@@ -87,6 +92,13 @@ Required environment variables:
 | `RIDER_MAX_AGE_SECONDS` | Maximum heartbeat age considered online/fresh | Default `60` |
 | `RIDER_SEARCH_RADIUS_KM` | Default `GEOSEARCH` dispatch candidate radius | Default `5` km |
 | `RIDER_OFFLINE_CHECK_INTERVAL_MS` | Background offline monitor sweep interval | Default `10000` ms |
+| `DISPATCH_SEARCH_RADIUS_KM` | Async dispatch candidate search radius | Default `5` km |
+| `DISPATCH_OFFER_TIMEOUT_SECONDS` | Per-rider offer acceptance window before expiration | Default `30` seconds |
+| `DISPATCH_MAX_ATTEMPTS` | Max offer attempts per order before `EXHAUSTED` retry cooldown | Default `10` |
+| `DISPATCH_OUTBOX_POLL_INTERVAL_MS` | Recovery poller interval (`FOR UPDATE SKIP LOCKED`) | Default `1000` ms |
+| `DISPATCH_EXPIRATION_CHECK_INTERVAL_MS` | Expired pending offer sweep interval | Default `2000` ms |
+| `DISPATCH_EXHAUSTED_RETRY_DELAY_SECONDS` | Cooldown before retrying an `EXHAUSTED` workflow | Default `30` seconds |
+| `DISPATCH_WORKER_ENABLED` | Enable async dispatch & expiration background workers | Default `true` |
 
 ---
 
@@ -112,7 +124,7 @@ On Windows PowerShell:
 .\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=local"
 ```
 
-Flyway automatically runs `V1__initial_schema.sql`, `V2__order_management.sql`, `V3__payment_management.sql`, and `V4__rider_management_extensions.sql` on startup, and Hibernate verifies the schema (`ddl-auto: validate`).
+Flyway automatically runs `V1__initial_schema.sql`, `V2__order_management.sql`, `V3__payment_management.sql`, `V4__rider_management_extensions.sql`, and `V5__dispatch_engine.sql` on startup, and Hibernate verifies the schema (`ddl-auto: validate`).
 
 ### 3. Run the Full Stack via Docker Compose
 
@@ -203,7 +215,7 @@ curl -X POST http://localhost:8080/api/orders/<ORDER_UUID>/status \
 
 - **Lifecycle:** `PLACED -> ACCEPTED -> READY -> PICKED_UP -> DELIVERED`, plus policy-governed cancellation (`CANCELLED`).
 - **Payment Eligibility:** `PLACED -> ACCEPTED` is blocked (`409 PAYMENT_REQUIRED`) unless `DatabaseOrderPaymentEligibilityChecker` finds a `SUCCEEDED` payment record settled via verified webhook.
-- **Ownership Policy:** Non-owning customers/restaurants receive a consistent non-disclosing `404 Not Found`; `RIDER` access returns `403 Forbidden` until Phase 5 dispatch.
+- **Ownership Policy:** Non-owning customers/restaurants receive a consistent non-disclosing `404 Not Found`; unassigned `RIDER` access returns `403 Forbidden`; the assigned `RIDER` can view their assigned order and transition `READY -> PICKED_UP -> DELIVERED`.
 
 ### Payment Integration & Signed Webhook Verification (Phase 3)
 
@@ -282,6 +294,53 @@ curl "http://localhost:8080/api/admin/riders/nearby?lat=19.8762&lng=75.3433&radi
 
 - Executes Redis 7 `GEOSEARCH`, verifies heartbeat freshness (`tomato.rider.location.max-age-seconds`), filters non-`AVAILABLE` riders, and confirms durable PostgreSQL `active`, `operationally_available`, and `assigned_order_count < capacity`.
 
+### Asynchronous Dispatch & Rider Offers (Phase 5)
+
+When an order becomes `READY`, dispatch runs asynchronously via transactional outbox + Redis GEO candidate lookup without blocking the HTTP request thread.
+
+#### View Pending Rider Offers (`RIDER` own ID only)
+```bash
+curl http://localhost:8080/api/riders/<RIDER_UUID>/offers \
+  -H "Authorization: Bearer <RIDER_JWT>"
+```
+
+- Returns active `PENDING` offers before `expires_at` (`offers[].offer_id`, `offers[].order_id`, restaurant location/delivery coordinates) without exposing unnecessary customer PII.
+
+#### Accept a Pending Offer (`RIDER` own offer only)
+```bash
+curl -X POST http://localhost:8080/api/riders/<RIDER_UUID>/offers/<OFFER_UUID>/accept \
+  -H "Authorization: Bearer <RIDER_JWT>"
+```
+
+- Validates live online heartbeat in Redis, then atomically locks `orders -> dispatch_workflows -> dispatch_offers -> riders` in PostgreSQL, checking `now < expires_at`, `READY` + unassigned order, `PAID` payment, and `assigned_order_count < capacity`. Returns `409 Conflict` (`OFFER_EXPIRED` / `DISPATCH_CONFLICT`) on late/conflicting attempts.
+
+#### Reject a Pending Offer (additional endpoint, `RIDER` own offer only)
+```bash
+curl -X POST http://localhost:8080/api/riders/<RIDER_UUID>/offers/<OFFER_UUID>/reject \
+  -H "Authorization: Bearer <RIDER_JWT>"
+```
+
+- Atomically marks the offer `REJECTED`, excludes the rider for this order, and enqueues an outbox event for the next nearest eligible rider.
+
+#### Assigned Rider Pickup, Delivery & Admin Dispatch Inspection
+```bash
+# Transition READY -> PICKED_UP (assigned RIDER)
+curl -X POST http://localhost:8080/api/orders/<ORDER_UUID>/status \
+  -H "Authorization: Bearer <RIDER_JWT>" \
+  -H "Content-Type: application/json" \
+  -d '{"status": "PICKED_UP", "reason": "Picked up at restaurant"}'
+
+# Transition PICKED_UP -> DELIVERED (releases rider capacity slot once)
+curl -X POST http://localhost:8080/api/orders/<ORDER_UUID>/status \
+  -H "Authorization: Bearer <RIDER_JWT>" \
+  -H "Content-Type: application/json" \
+  -d '{"status": "DELIVERED", "reason": "Delivered to customer"}'
+
+# Inspect dispatch workflow & offer audit trail (ADMIN only)
+curl http://localhost:8080/api/admin/dispatch/orders/<ORDER_UUID> \
+  -H "Authorization: Bearer <ADMIN_JWT>"
+```
+
 ---
 
 ## Running Tests
@@ -304,4 +363,5 @@ Full suite (unit tests + Testcontainers PostgreSQL integration tests):
 - **Phase 2 (Complete):** Order entities & `V2__order_management.sql`, `BigDecimal` pricing calculation, deterministic SHA-256 idempotency + PostgreSQL unique constraints, pessimistic-locked state machine (`OrderStateMachine`), cancellation & payment eligibility boundaries, order endpoints, and concurrency/integration test suites.
 - **Phase 3 (Complete):** Mock payment initiation, `V3__payment_management.sql` (`payments`, `payment_webhook_events`, `payment_webhook_attempts`), raw-body HMAC-SHA256 webhook verification (`POST /api/payments/webhook`), timestamp tolerance replay protection, durable event idempotency, PostgreSQL `OrderPaymentEligibilityChecker` integration, and webhook security/concurrency tests.
 - **Phase 4 (Complete):** `V4__rider_management_extensions.sql`, `POST /api/riders/{id}/location`, `PATCH /api/riders/me/availability`, Redis 7 GEO/ZSET/HASH Lua integration, `RiderLocationQueryService` (`GEOSEARCH`), `RiderDispatchEligibilityService`, clock-driven 60s background offline monitor, `503` Redis outage handling, and PostgreSQL+Redis Testcontainers suites.
-- **Planned (Phases 5–8):** Concurrent rider offer/dispatch engine (`READY -> PICKED_UP -> DELIVERED`), trusted menu catalogue integration, Kafka eventing, WebSockets, and AI customer support.
+- **Phase 5 (Complete):** Asynchronous outbox dispatch engine (`V5__dispatch_engine.sql`), `@TransactionalEventListener(AFTER_COMMIT)` fast wakeup + `FOR UPDATE SKIP LOCKED` recovery poller, nearest-rider Redis GEO cascade, 30s offer timeout expiration, `GET /api/riders/{id}/offers`, `POST /api/riders/{id}/offers/{offerId}/accept`, `POST /api/riders/{id}/offers/{offerId}/reject`, atomic PostgreSQL locking & capacity enforcement, `READY -> PICKED_UP -> DELIVERED` rider transitions with idempotent capacity release, Micrometer metrics, and 7-scenario PostgreSQL Testcontainers concurrency verification.
+- **Planned (Phases 6–8):** Live order/rider WebSocket streaming, push notifications, trusted menu catalogue pricing, Kafka event streaming integration, and AI customer support.
