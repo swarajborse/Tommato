@@ -19,6 +19,19 @@ services:
       retries: 5
       start_period: 10s
 
+  redis:
+    image: redis:7-alpine
+    container_name: tomato-live-redis
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
   app:
     build:
       context: .
@@ -28,12 +41,21 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       SERVER_PORT: 8080
       DATABASE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-tomato_live}
       DATABASE_USERNAME: ${POSTGRES_USER:-tomato_user}
       DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env or environment}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      RIDER_OFFLINE_THRESHOLD_SECONDS: ${RIDER_OFFLINE_THRESHOLD_SECONDS:-60}
+      RIDER_MAX_AGE_SECONDS: ${RIDER_MAX_AGE_SECONDS:-60}
+      RIDER_SEARCH_RADIUS_KM: ${RIDER_SEARCH_RADIUS_KM:-5}
+      RIDER_OFFLINE_CHECK_INTERVAL_MS: ${RIDER_OFFLINE_CHECK_INTERVAL_MS:-10000}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env or environment}
       JWT_EXPIRATION: ${JWT_EXPIRATION:-3600000}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}

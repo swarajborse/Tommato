@@ -86,7 +86,7 @@ public class RiderService {
         Instant now = Instant.now(clock);
         Instant cutoff = now.minusSeconds(locationProperties.maxAgeSeconds());
         Optional<Instant> lastSeen = locationStore.getLastSeen(rider.getId());
-        if (lastSeen.isPresent() && !lastSeen.get().isBefore(cutoff)) {
+        if (lastSeen.isPresent() && lastSeen.get().isAfter(cutoff)) {
             rider.setAvailabilityStatus(RiderAvailabilityStatus.AVAILABLE);
             locationStore.updateAvailabilityOnly(rider.getId(), RiderAvailabilityStatus.AVAILABLE);
         } else {

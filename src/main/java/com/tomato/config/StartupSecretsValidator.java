@@ -2,6 +2,7 @@ package com.tomato.config;
 
 import com.tomato.admin.bootstrap.AdminBootstrapProperties;
 import com.tomato.payment.security.PaymentWebhookProperties;
+import com.tomato.rider.config.RiderLocationProperties;
 import com.tomato.security.jwt.JwtProperties;
 import jakarta.annotation.PostConstruct;
 import java.nio.charset.StandardCharsets;
@@ -20,17 +21,20 @@ public class StartupSecretsValidator {
     private final JwtProperties jwtProperties;
     private final AdminBootstrapProperties adminProperties;
     private final PaymentWebhookProperties paymentWebhookProperties;
+    private final RiderLocationProperties riderLocationProperties;
 
     public StartupSecretsValidator(
             Environment environment,
             JwtProperties jwtProperties,
             AdminBootstrapProperties adminProperties,
-            PaymentWebhookProperties paymentWebhookProperties
+            PaymentWebhookProperties paymentWebhookProperties,
+            RiderLocationProperties riderLocationProperties
     ) {
         this.environment = environment;
         this.jwtProperties = jwtProperties;
         this.adminProperties = adminProperties;
         this.paymentWebhookProperties = paymentWebhookProperties;
+        this.riderLocationProperties = riderLocationProperties;
     }
 
     @PostConstruct
@@ -49,6 +53,7 @@ public class StartupSecretsValidator {
         if (paymentWebhookProperties.toleranceSeconds() <= 0) {
             throw new IllegalStateException("PAYMENT_WEBHOOK_TOLERANCE_SECONDS must be positive");
         }
+        validateRiderLocationConfiguration();
 
         if (environment.acceptsProfiles(Profiles.of("prod"))) {
             if (isPlaceholder(jwtSecret)) {
@@ -60,9 +65,31 @@ public class StartupSecretsValidator {
             if (!StringUtils.hasText(environment.getProperty("spring.datasource.password"))) {
                 throw new IllegalStateException("DATABASE_PASSWORD must be configured in production");
             }
+            if (!StringUtils.hasText(environment.getProperty("spring.data.redis.host"))) {
+                throw new IllegalStateException("REDIS_HOST must be configured in production");
+            }
+            String redisPassword = environment.getProperty("spring.data.redis.password");
+            if (StringUtils.hasText(redisPassword) && isPlaceholder(redisPassword)) {
+                throw new IllegalStateException("REDIS_PASSWORD must not use placeholder values in production");
+            }
             if (!StringUtils.hasText(adminProperties.email()) || !StringUtils.hasText(adminProperties.password())) {
                 throw new IllegalStateException("ADMIN_EMAIL and ADMIN_PASSWORD must be configured in production");
             }
+        }
+    }
+
+    private void validateRiderLocationConfiguration() {
+        if (riderLocationProperties.offlineThresholdSeconds() <= 0
+                || riderLocationProperties.maxAgeSeconds() <= 0
+                || riderLocationProperties.offlineCheckIntervalMs() <= 0
+                || !Double.isFinite(riderLocationProperties.searchRadiusKm())
+                || riderLocationProperties.searchRadiusKm() <= 0.0) {
+            throw new IllegalStateException("Rider location thresholds, interval, and search radius must be positive");
+        }
+        if (!StringUtils.hasText(riderLocationProperties.geoKey())
+                || !StringUtils.hasText(riderLocationProperties.lastSeenKey())
+                || !StringUtils.hasText(riderLocationProperties.availabilityKey())) {
+            throw new IllegalStateException("Rider location Redis keys must be non-blank");
         }
     }
 

@@ -20,6 +20,12 @@ spring:
       hibernate:
         jdbc:
           time_zone: UTC
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 2s
   flyway:
     enabled: true
     validate-on-migrate: true
@@ -83,6 +89,7 @@ tomato:
       max-age-seconds: ${RIDER_MAX_AGE_SECONDS:60}
       search-radius-km: ${RIDER_SEARCH_RADIUS_KM:5}
       offline-check-interval-ms: ${RIDER_OFFLINE_CHECK_INTERVAL_MS:10000}
+      offline-monitor-enabled: ${RIDER_OFFLINE_MONITOR_ENABLED:true}
       geo-key: ${RIDER_GEO_KEY:tomato:riders:geo}
       last-seen-key: ${RIDER_LAST_SEEN_KEY:tomato:riders:last_seen}
       availability-key: ${RIDER_AVAILABILITY_KEY:tomato:riders:availability}
