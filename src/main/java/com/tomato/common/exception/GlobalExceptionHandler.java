@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
@@ -23,6 +24,7 @@ import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
@@ -36,8 +38,7 @@ public class GlobalExceptionHandler {
             TomatoException ex,
             HttpServletRequest request
     ) {
-        return ResponseEntity.status(ex.getStatus())
-                .body(ApiResponse.failure(ex.getErrorCode(), ex.getMessage(), request.getRequestURI()));
+        return jsonError(request, ex.getStatus(), ex.getErrorCode(), ex.getMessage());
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -113,12 +114,12 @@ public class GlobalExceptionHandler {
             AccessDeniedException ex,
             HttpServletRequest request
     ) {
-        return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                .body(ApiResponse.failure(
-                        ErrorCode.FORBIDDEN,
-                        "You do not have permission to access this resource",
-                        request.getRequestURI()
-                ));
+        return jsonError(
+                request,
+                HttpStatus.FORBIDDEN,
+                ErrorCode.FORBIDDEN,
+                "You do not have permission to access this resource"
+        );
     }
 
     @ExceptionHandler({NoResourceFoundException.class, NoHandlerFoundException.class})
@@ -199,11 +200,24 @@ public class GlobalExceptionHandler {
             HttpServletRequest request
     ) {
         log.error("Unhandled exception on path={}", request.getRequestURI(), ex);
-        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                .body(ApiResponse.failure(
-                        ErrorCode.INTERNAL_SERVER_ERROR,
-                        "An unexpected internal error occurred",
-                        request.getRequestURI()
-                ));
+        return jsonError(
+                request,
+                HttpStatus.INTERNAL_SERVER_ERROR,
+                ErrorCode.INTERNAL_SERVER_ERROR,
+                "An unexpected internal error occurred"
+        );
+    }
+
+    private ResponseEntity<ApiResponse<Void>> jsonError(
+            HttpServletRequest request,
+            HttpStatus status,
+            ErrorCode code,
+            String message
+    ) {
+        // Clear handler producible media types so pre-stream SSE errors serialize cleanly as JSON.
+        request.removeAttribute(HandlerMapping.PRODUCIBLE_MEDIA_TYPES_ATTRIBUTE);
+        return ResponseEntity.status(status)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(ApiResponse.failure(code, message, request.getRequestURI()));
     }
 }

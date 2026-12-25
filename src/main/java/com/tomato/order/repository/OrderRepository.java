@@ -1,7 +1,10 @@
 package com.tomato.order.repository;
 
 import com.tomato.order.entity.Order;
+import com.tomato.order.enums.OrderStatus;
 import jakarta.persistence.LockModeType;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -14,6 +17,12 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
 
     @EntityGraph(attributePaths = {"items", "customer", "restaurant", "assignedRider"})
     Optional<Order> findWithItemsById(UUID id);
+
+    @EntityGraph(attributePaths = {"customer", "restaurant", "assignedRider"})
+    Optional<Order> findWithTrackingAssociationsById(UUID id);
+
+    @EntityGraph(attributePaths = {"restaurant"})
+    List<Order> findByAssignedRiderIdAndStatusIn(UUID riderId, Collection<OrderStatus> statuses);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT o FROM Order o WHERE o.id = :id")

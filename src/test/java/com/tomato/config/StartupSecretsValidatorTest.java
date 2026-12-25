@@ -8,6 +8,7 @@ import com.tomato.dispatch.config.DispatchProperties;
 import com.tomato.payment.security.PaymentWebhookProperties;
 import com.tomato.rider.config.RiderLocationProperties;
 import com.tomato.security.jwt.JwtProperties;
+import com.tomato.tracking.config.TrackingProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 
@@ -22,6 +23,7 @@ class StartupSecretsValidatorTest {
     private static final DispatchProperties VALID_DISPATCH = new DispatchProperties(
             5.0, 30L, 10, 1000L, 2000L, 30L
     );
+    private static final TrackingProperties VALID_TRACKING = TrackingProperties.defaults();
 
     @Test
     void shouldFailWhenJwtSecretIsMissingOrTooShort() {
@@ -32,7 +34,8 @@ class StartupSecretsValidatorTest {
                 new AdminBootstrapProperties("", "", ""),
                 VALID_WEBHOOK,
                 VALID_RIDER_LOC,
-                VALID_DISPATCH
+                VALID_DISPATCH,
+                VALID_TRACKING
         );
         StartupSecretsValidator shortValidator = new StartupSecretsValidator(
                 env,
@@ -40,7 +43,8 @@ class StartupSecretsValidatorTest {
                 new AdminBootstrapProperties("", "", ""),
                 VALID_WEBHOOK,
                 VALID_RIDER_LOC,
-                VALID_DISPATCH
+                VALID_DISPATCH,
+                VALID_TRACKING
         );
 
         assertThatThrownBy(blankValidator::validateConfiguration).isInstanceOf(IllegalStateException.class);
@@ -56,7 +60,8 @@ class StartupSecretsValidatorTest {
                 new AdminBootstrapProperties("", "", ""),
                 new PaymentWebhookProperties("", 300L),
                 VALID_RIDER_LOC,
-                VALID_DISPATCH
+                VALID_DISPATCH,
+                VALID_TRACKING
         );
         StartupSecretsValidator invalidTolerance = new StartupSecretsValidator(
                 env,
@@ -64,7 +69,8 @@ class StartupSecretsValidatorTest {
                 new AdminBootstrapProperties("", "", ""),
                 new PaymentWebhookProperties("prod-webhook-signing-secret-key-2026", 0L),
                 VALID_RIDER_LOC,
-                VALID_DISPATCH
+                VALID_DISPATCH,
+                VALID_TRACKING
         );
         StartupSecretsValidator invalidRadius = new StartupSecretsValidator(
                 env,
@@ -72,7 +78,8 @@ class StartupSecretsValidatorTest {
                 new AdminBootstrapProperties("", "", ""),
                 VALID_WEBHOOK,
                 new RiderLocationProperties(60L, 60L, 0.0, 10000L, "geo", "seen", "avail"),
-                VALID_DISPATCH
+                VALID_DISPATCH,
+                VALID_TRACKING
         );
         StartupSecretsValidator invalidDispatchTimeout = new StartupSecretsValidator(
                 env,
@@ -80,13 +87,28 @@ class StartupSecretsValidatorTest {
                 new AdminBootstrapProperties("", "", ""),
                 VALID_WEBHOOK,
                 VALID_RIDER_LOC,
-                new DispatchProperties(5.0, 0L, 10, 1000L, 2000L, 30L)
+                new DispatchProperties(5.0, 0L, 10, 1000L, 2000L, 30L),
+                VALID_TRACKING
+        );
+        StartupSecretsValidator invalidTrackingSpeed = new StartupSecretsValidator(
+                env,
+                new JwtProperties(VALID_SECRET, 3600000L, "tomato-live"),
+                new AdminBootstrapProperties("", "", ""),
+                VALID_WEBHOOK,
+                VALID_RIDER_LOC,
+                VALID_DISPATCH,
+                new TrackingProperties(
+                        new TrackingProperties.SseProperties(1800000L, 15000L, 20, 5000),
+                        new TrackingProperties.EtaProperties(0.0, 3, 5.0),
+                        true
+                )
         );
 
         assertThatThrownBy(blankWebhook::validateConfiguration).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(invalidTolerance::validateConfiguration).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(invalidRadius::validateConfiguration).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(invalidDispatchTimeout::validateConfiguration).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(invalidTrackingSpeed::validateConfiguration).isInstanceOf(IllegalStateException.class);
     }
 
     @Test
@@ -102,7 +124,8 @@ class StartupSecretsValidatorTest {
                 new AdminBootstrapProperties("admin@tomato.io", "AdminStrong123", "Admin"),
                 VALID_WEBHOOK,
                 VALID_RIDER_LOC,
-                VALID_DISPATCH
+                VALID_DISPATCH,
+                VALID_TRACKING
         );
         assertThatThrownBy(placeholderJwt::validateConfiguration).isInstanceOf(IllegalStateException.class);
 
@@ -112,7 +135,8 @@ class StartupSecretsValidatorTest {
                 new AdminBootstrapProperties("admin@tomato.io", "AdminStrong123", "Admin"),
                 new PaymentWebhookProperties("replace-with-webhook-secret", 300L),
                 VALID_RIDER_LOC,
-                VALID_DISPATCH
+                VALID_DISPATCH,
+                VALID_TRACKING
         );
         assertThatThrownBy(placeholderWebhook::validateConfiguration).isInstanceOf(IllegalStateException.class);
 
@@ -122,7 +146,8 @@ class StartupSecretsValidatorTest {
                 new AdminBootstrapProperties("", "", "Admin"),
                 VALID_WEBHOOK,
                 VALID_RIDER_LOC,
-                VALID_DISPATCH
+                VALID_DISPATCH,
+                VALID_TRACKING
         );
         assertThatThrownBy(missingAdmin::validateConfiguration).isInstanceOf(IllegalStateException.class);
 
@@ -135,7 +160,8 @@ class StartupSecretsValidatorTest {
                 new AdminBootstrapProperties("admin@tomato.io", "AdminStrong123", "Admin"),
                 VALID_WEBHOOK,
                 VALID_RIDER_LOC,
-                VALID_DISPATCH
+                VALID_DISPATCH,
+                VALID_TRACKING
         );
         assertThatThrownBy(missingRedis::validateConfiguration).isInstanceOf(IllegalStateException.class);
     }
@@ -153,7 +179,8 @@ class StartupSecretsValidatorTest {
                 new AdminBootstrapProperties("admin@tomato.io", "AdminStrong123", "Admin"),
                 VALID_WEBHOOK,
                 VALID_RIDER_LOC,
-                VALID_DISPATCH
+                VALID_DISPATCH,
+                VALID_TRACKING
         );
 
         assertThatCode(validator::validateConfiguration).doesNotThrowAnyException();

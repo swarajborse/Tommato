@@ -101,3 +101,14 @@ tomato:
     expiration-check-interval-ms: ${DISPATCH_EXPIRATION_CHECK_INTERVAL_MS:2000}
     exhausted-retry-delay-seconds: ${DISPATCH_EXHAUSTED_RETRY_DELAY_SECONDS:30}
     worker-enabled: ${DISPATCH_WORKER_ENABLED:true}
+  tracking:
+    heartbeat-enabled: ${TRACKING_SSE_HEARTBEAT_ENABLED:true}
+    sse:
+      timeout-ms: ${TRACKING_SSE_TIMEOUT_MS:1800000}
+      heartbeat-interval-ms: ${TRACKING_SSE_HEARTBEAT_INTERVAL_MS:15000}
+      max-connections-per-order: ${TRACKING_SSE_MAX_CONNECTIONS_PER_ORDER:20}
+      max-total-connections: ${TRACKING_SSE_MAX_TOTAL_CONNECTIONS:5000}
+    eta:
+      average-speed-kmh: ${TRACKING_ETA_AVERAGE_SPEED_KMH:25}
+      pickup-buffer-minutes: ${TRACKING_ETA_PICKUP_BUFFER_MINUTES:3}
+      minimum-speed-kmh: ${TRACKING_ETA_MINIMUM_SPEED_KMH:5}

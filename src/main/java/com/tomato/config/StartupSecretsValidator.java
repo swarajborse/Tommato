@@ -5,6 +5,7 @@ import com.tomato.dispatch.config.DispatchProperties;
 import com.tomato.payment.security.PaymentWebhookProperties;
 import com.tomato.rider.config.RiderLocationProperties;
 import com.tomato.security.jwt.JwtProperties;
+import com.tomato.tracking.config.TrackingProperties;
 import jakarta.annotation.PostConstruct;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
@@ -24,6 +25,7 @@ public class StartupSecretsValidator {
     private final PaymentWebhookProperties paymentWebhookProperties;
     private final RiderLocationProperties riderLocationProperties;
     private final DispatchProperties dispatchProperties;
+    private final TrackingProperties trackingProperties;
 
     public StartupSecretsValidator(
             Environment environment,
@@ -31,7 +33,8 @@ public class StartupSecretsValidator {
             AdminBootstrapProperties adminProperties,
             PaymentWebhookProperties paymentWebhookProperties,
             RiderLocationProperties riderLocationProperties,
-            DispatchProperties dispatchProperties
+            DispatchProperties dispatchProperties,
+            TrackingProperties trackingProperties
     ) {
         this.environment = environment;
         this.jwtProperties = jwtProperties;
@@ -39,6 +42,7 @@ public class StartupSecretsValidator {
         this.paymentWebhookProperties = paymentWebhookProperties;
         this.riderLocationProperties = riderLocationProperties;
         this.dispatchProperties = dispatchProperties;
+        this.trackingProperties = trackingProperties;
     }
 
     @PostConstruct
@@ -59,6 +63,7 @@ public class StartupSecretsValidator {
         }
         validateRiderLocationConfiguration();
         validateDispatchConfiguration();
+        validateTrackingConfiguration();
 
         if (environment.acceptsProfiles(Profiles.of("prod"))) {
             if (isPlaceholder(jwtSecret)) {
@@ -107,6 +112,25 @@ public class StartupSecretsValidator {
                 || dispatchProperties.expirationCheckIntervalMs() <= 0
                 || dispatchProperties.exhaustedRetryDelaySeconds() < 0) {
             throw new IllegalStateException("Dispatch radius, timeout, attempt limit, and intervals must be valid");
+        }
+    }
+
+    private void validateTrackingConfiguration() {
+        TrackingProperties.SseProperties sse = trackingProperties.sse();
+        TrackingProperties.EtaProperties eta = trackingProperties.eta();
+        if (sse.timeoutMs() <= 0
+                || sse.heartbeatIntervalMs() <= 0
+                || sse.maxConnectionsPerOrder() <= 0
+                || sse.maxTotalConnections() <= 0) {
+            throw new IllegalStateException("Tracking SSE timeout, heartbeat interval, and connection caps must be positive");
+        }
+        if (!Double.isFinite(eta.averageSpeedKmh())
+                || eta.averageSpeedKmh() <= 0.0
+                || !Double.isFinite(eta.minimumSpeedKmh())
+                || eta.minimumSpeedKmh() <= 0.0
+                || eta.averageSpeedKmh() < eta.minimumSpeedKmh()
+                || eta.pickupBufferMinutes() < 0) {
+            throw new IllegalStateException("Tracking ETA speed bounds and pickup buffer must be valid");
         }
     }
 
