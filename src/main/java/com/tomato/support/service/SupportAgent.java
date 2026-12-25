@@ -1,6 +1,9 @@
 package com.tomato.support.service;
 
 import com.tomato.security.authentication.UserPrincipal;
+import com.tomato.support.config.SupportAiProperties;
+import com.tomato.support.delay.DelayAnalysisService;
+import com.tomato.support.dto.DelayAnalysisResponse;
 import com.tomato.support.dto.DispatchHistoryResult;
 import com.tomato.support.dto.EtaToolResult;
 import com.tomato.support.dto.OrderLookupResult;
@@ -9,7 +12,10 @@ import com.tomato.support.dto.RiderLocationResult;
 import com.tomato.support.dto.SupportAskResponse;
 import com.tomato.support.dto.SupportToolContext;
 import com.tomato.support.enums.SupportIntent;
+import com.tomato.support.llm.LlmResponseGenerator;
 import com.tomato.support.metrics.SupportMetrics;
+import com.tomato.support.security.SupportGroundingGuard;
+import com.tomato.support.security.SupportPromptSanitizer;
 import com.tomato.support.tool.DispatchHistoryTool;
 import com.tomato.support.tool.EtaTool;
 import com.tomato.support.tool.OrderLookupTool;
@@ -17,50 +23,76 @@ import com.tomato.support.tool.OrderTimelineTool;
 import com.tomato.support.tool.RiderLocationTool;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 @Service
 public class SupportAgent {
 
+    public static final String SOURCE_LLM = "LLM";
+    private static final Logger log = LoggerFactory.getLogger(SupportAgent.class);
+
     private final SupportIntentClassifier intentClassifier;
+    private final SupportPromptSanitizer promptSanitizer;
     private final OrderLookupTool orderLookupTool;
     private final OrderTimelineTool orderTimelineTool;
     private final RiderLocationTool riderLocationTool;
     private final EtaTool etaTool;
     private final DispatchHistoryTool dispatchHistoryTool;
-    private final SupportResponseGenerator responseGenerator;
+    private final DelayAnalysisService delayAnalysisService;
+    private final LlmResponseGenerator llmResponseGenerator;
+    private final SupportGroundingGuard groundingGuard;
+    private final SupportResponseGenerator deterministicFallback;
+    private final SupportAiProperties aiProperties;
     private final SupportMetrics metrics;
 
     public SupportAgent(
             SupportIntentClassifier intentClassifier,
+            SupportPromptSanitizer promptSanitizer,
             OrderLookupTool orderLookupTool,
             OrderTimelineTool orderTimelineTool,
             RiderLocationTool riderLocationTool,
             EtaTool etaTool,
             DispatchHistoryTool dispatchHistoryTool,
-            SupportResponseGenerator responseGenerator,
+            DelayAnalysisService delayAnalysisService,
+            LlmResponseGenerator llmResponseGenerator,
+            SupportGroundingGuard groundingGuard,
+            SupportResponseGenerator deterministicFallback,
+            SupportAiProperties aiProperties,
             SupportMetrics metrics
     ) {
         this.intentClassifier = intentClassifier;
+        this.promptSanitizer = promptSanitizer;
         this.orderLookupTool = orderLookupTool;
         this.orderTimelineTool = orderTimelineTool;
         this.riderLocationTool = riderLocationTool;
         this.etaTool = etaTool;
         this.dispatchHistoryTool = dispatchHistoryTool;
-        this.responseGenerator = responseGenerator;
+        this.delayAnalysisService = delayAnalysisService;
+        this.llmResponseGenerator = llmResponseGenerator;
+        this.groundingGuard = groundingGuard;
+        this.deterministicFallback = deterministicFallback;
+        this.aiProperties = aiProperties;
         this.metrics = metrics;
     }
 
-    public SupportAskResponse handleQuestion(UUID authorizedOrderId, String question, UserPrincipal principal) {
-        SupportIntentClassifier.ClassificationResult classified = intentClassifier.classify(question);
+    public SupportAskResponse handleQuestion(UUID authorizedOrderId, String rawQuestion, UserPrincipal principal) {
+        SupportPromptSanitizer.SanitizedQuestion sanitized =
+                promptSanitizer.sanitize(rawQuestion, aiProperties.maxQuestionLength());
+        SupportIntentClassifier.ClassificationResult classified = intentClassifier.classify(sanitized.text());
         SupportIntent intent = classified.intent();
         metrics.recordIntent(intent);
 
         List<String> sources = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
+        if (sanitized.injectionSuspected()) {
+            warnings.add("Unsupported instructions in the question were ignored for security.");
+        }
 
-        // Always authorize and ground on actual order lookup first.
+        // Always authorize and ground on actual order lookup first (ignoring any order ID mentioned inside question text).
         OrderLookupResult orderLookup = orderLookupTool.execute(authorizedOrderId, principal);
         sources.add(OrderLookupTool.TOOL_NAME);
 
@@ -68,6 +100,7 @@ public class SupportAgent {
         RiderLocationResult riderLocation = null;
         EtaToolResult eta = null;
         DispatchHistoryResult dispatchHistory = null;
+        DelayAnalysisResponse delayAnalysis = null;
 
         switch (intent) {
             case ORDER_STATUS -> {
@@ -114,39 +147,65 @@ public class SupportAgent {
                 }
                 eta = etaTool.execute(orderLookup, riderLocation);
                 sources.add(EtaTool.TOOL_NAME);
+                delayAnalysis = delayAnalysisService.analyze(orderLookup, timeline, riderLocation, dispatchHistory);
+                sources.add("delay_analysis");
             }
             case UNKNOWN -> {
-                // Only OrderLookup executed for ambiguous questions
+                // Ambiguous requests execute OrderLookup only.
             }
         }
 
         SupportToolContext context = new SupportToolContext(
                 intent,
-                question.trim(),
+                sanitized.text(),
                 orderLookup,
                 timeline,
                 riderLocation,
                 eta,
                 dispatchHistory,
-                null,
+                delayAnalysis,
                 List.copyOf(sources),
                 List.copyOf(warnings)
         );
 
-        SupportResponseGenerator.GeneratedAnswer generated = responseGenerator.generate(context);
-        if (generated.warning() != null && !generated.warning().isBlank()) {
-            warnings.add(generated.warning());
+        String answer;
+        String responseSource;
+        if (!sanitized.injectionSuspected() && llmResponseGenerator.isConfigured()) {
+            Optional<String> llmCandidate = llmResponseGenerator.generateGroundedResponse(context);
+            if (llmCandidate.isPresent()) {
+                SupportGroundingGuard.GroundingCheck check = groundingGuard.validate(llmCandidate.get(), context);
+                if (check.valid()) {
+                    answer = check.answer();
+                    responseSource = SOURCE_LLM;
+                } else {
+                    metrics.recordLlmError();
+                    metrics.recordFallback();
+                    log.warn("Rejected ungrounded LLM answer for orderId={}: {}", authorizedOrderId, check.reason());
+                    answer = deterministicFallback.generate(context).answer();
+                    responseSource = DeterministicSupportResponseGenerator.SOURCE_DETERMINISTIC;
+                    warnings.add("Returned verified deterministic response because model output failed grounding checks.");
+                }
+            } else {
+                metrics.recordFallback();
+                answer = deterministicFallback.generate(context).answer();
+                responseSource = DeterministicSupportResponseGenerator.SOURCE_DETERMINISTIC;
+                warnings.add("Returned deterministic grounded response because the LLM provider was unavailable.");
+            }
+        } else {
+            metrics.recordFallback();
+            answer = deterministicFallback.generate(context).answer();
+            responseSource = DeterministicSupportResponseGenerator.SOURCE_DETERMINISTIC;
         }
 
         return new SupportAskResponse(
                 orderLookup.orderId(),
-                generated.answer(),
+                answer,
                 intent,
                 orderLookup.status(),
                 eta != null ? eta.minutes() : null,
                 eta != null && eta.available(),
-                null,
-                generated.responseSource(),
+                delayAnalysis != null ? delayAnalysis.classification() : null,
+                responseSource,
                 List.copyOf(sources),
                 List.copyOf(warnings)
         );

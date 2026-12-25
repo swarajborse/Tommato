@@ -11,14 +11,22 @@ import static org.mockito.Mockito.when;
 import com.tomato.order.enums.OrderStatus;
 import com.tomato.order.enums.PaymentEligibilityStatus;
 import com.tomato.security.authentication.UserPrincipal;
+import com.tomato.support.config.SupportAiProperties;
+import com.tomato.support.delay.DelayAnalysisService;
+import com.tomato.support.dto.DelayAnalysisResponse;
 import com.tomato.support.dto.DispatchHistoryResult;
 import com.tomato.support.dto.EtaToolResult;
 import com.tomato.support.dto.OrderLookupResult;
 import com.tomato.support.dto.OrderTimelineResult;
 import com.tomato.support.dto.RiderLocationResult;
 import com.tomato.support.dto.SupportAskResponse;
+import com.tomato.support.enums.DelayClassification;
+import com.tomato.support.enums.DelayConfidence;
 import com.tomato.support.enums.SupportIntent;
+import com.tomato.support.llm.LlmResponseGenerator;
 import com.tomato.support.metrics.SupportMetrics;
+import com.tomato.support.security.SupportGroundingGuard;
+import com.tomato.support.security.SupportPromptSanitizer;
 import com.tomato.support.tool.DispatchHistoryTool;
 import com.tomato.support.tool.EtaTool;
 import com.tomato.support.tool.OrderLookupTool;
@@ -41,15 +49,22 @@ class SupportAgentToolSelectionTest {
     private final RiderLocationTool riderLocationTool = mock(RiderLocationTool.class);
     private final EtaTool etaTool = mock(EtaTool.class);
     private final DispatchHistoryTool dispatchHistoryTool = mock(DispatchHistoryTool.class);
+    private final DelayAnalysisService delayAnalysisService = mock(DelayAnalysisService.class);
+    private final LlmResponseGenerator llmResponseGenerator = mock(LlmResponseGenerator.class);
     private final SupportMetrics metrics = new SupportMetrics(new SimpleMeterRegistry());
     private final SupportAgent agent = new SupportAgent(
             new SupportIntentClassifier(),
+            new SupportPromptSanitizer(metrics),
             orderLookupTool,
             orderTimelineTool,
             riderLocationTool,
             etaTool,
             dispatchHistoryTool,
+            delayAnalysisService,
+            llmResponseGenerator,
+            new SupportGroundingGuard(),
             new DeterministicSupportResponseGenerator(),
+            SupportAiProperties.defaults(),
             metrics
     );
 
@@ -100,9 +115,13 @@ class SupportAgentToolSelectionTest {
         when(dispatchHistoryTool.execute(authorizedOrderId)).thenReturn(
                 new DispatchHistoryResult(true, null, 1, 1, 0, 0, 0, 1, true, riderId, false, null, null, null)
         );
+        when(delayAnalysisService.analyze(any(), any(), any(), any())).thenReturn(
+                new DelayAnalysisResponse(authorizedOrderId, DelayClassification.UNKNOWN, DelayConfidence.UNKNOWN,
+                        List.of(), List.of("Within thresholds"), Instant.now())
+        );
         SupportAskResponse delayRes = agent.handleQuestion(authorizedOrderId, "Why is my order late?", principal);
         assertThat(delayRes.sources()).containsExactly(
-                "order_lookup", "order_timeline", "dispatch_history", "rider_location", "eta_calculation"
+                "order_lookup", "order_timeline", "dispatch_history", "rider_location", "eta_calculation", "delay_analysis"
         );
     }
 }
