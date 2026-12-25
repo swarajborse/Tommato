@@ -4,8 +4,10 @@ import com.tomato.common.enums.ErrorCode;
 import com.tomato.common.response.ApiResponse;
 import com.tomato.common.response.FieldErrorDetail;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.ValidationException;
+import java.io.IOException;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,6 +25,8 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
+import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.NoHandlerFoundException;
@@ -192,6 +196,43 @@ public class GlobalExceptionHandler {
                         "Request conflicts with an existing resource or constraint",
                         request.getRequestURI()
                 ));
+    }
+
+    @ExceptionHandler({AsyncRequestNotUsableException.class, AsyncRequestTimeoutException.class})
+    public ResponseEntity<ApiResponse<Void>> handleAsyncStreamDisconnectOrTimeout(
+            Exception ex,
+            HttpServletRequest request,
+            HttpServletResponse response
+    ) {
+        log.debug("SSE/async stream closed or timed out on path={}: {}", request.getRequestURI(), ex.getClass().getSimpleName());
+        if (response.isCommitted()) {
+            return null;
+        }
+        return jsonError(
+                request,
+                HttpStatus.SERVICE_UNAVAILABLE,
+                ErrorCode.SERVICE_UNAVAILABLE,
+                "Streaming request timed out or connection closed"
+        );
+    }
+
+    @ExceptionHandler(IOException.class)
+    public ResponseEntity<ApiResponse<Void>> handleIoException(
+            IOException ex,
+            HttpServletRequest request,
+            HttpServletResponse response
+    ) {
+        if (response.isCommitted()) {
+            log.debug("Client disconnected from committed stream on path={}: {}", request.getRequestURI(), ex.getClass().getSimpleName());
+            return null;
+        }
+        log.error("Unhandled I/O exception on path={}", request.getRequestURI(), ex);
+        return jsonError(
+                request,
+                HttpStatus.INTERNAL_SERVER_ERROR,
+                ErrorCode.INTERNAL_SERVER_ERROR,
+                "An unexpected internal error occurred"
+        );
     }
 
     @ExceptionHandler(Exception.class)

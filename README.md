@@ -6,7 +6,8 @@ Tomato Live is a high-reliability food delivery backend built to scale to **50,0
 - **Phase 2** added **Order Management, State Machine & Idempotency**: idempotent order placement (`POST /api/orders`), server-authoritative `BigDecimal` pricing, item snapshots, locked order lifecycle transitions (`POST /api/orders/{id}/status`), chronological status history, and a payment eligibility boundary.
 - **Phase 3** added **Payment Webhook, HMAC Verification & Replay Protection**: PostgreSQL-backed `V3__payment_management.sql` (`payments`, `payment_webhook_events`, `payment_webhook_attempts`), mock payment initiation (`POST /api/payments/initiate`), raw-body HMAC-SHA256 webhook verification (`POST /api/payments/webhook`), timestamp replay protection, durable event idempotency, and live PostgreSQL `OrderPaymentEligibilityChecker` integration.
 - **Phase 4** added **Rider Management, Redis GEO, Location Ingestion & Offline Detection**: additive `V4__rider_management_extensions.sql`, `POST /api/riders/{id}/location`, `PATCH /api/riders/me/availability`, atomic Redis 7 Lua scripts across `tomato:riders:geo`, `tomato:riders:last_seen`, and `tomato:riders:availability`, background 60s offline detection, `RiderLocationQueryService` (`GEOSEARCH`), and `RiderDispatchEligibilityService`.
-- **Phase 5** adds **Asynchronous Dispatch Engine, Rider Offers & Concurrency Safety**: transactional outbox (`V5__dispatch_engine.sql`), `@TransactionalEventListener(AFTER_COMMIT)` `@Async` dispatch worker + `FOR UPDATE SKIP LOCKED` recovery poller, Redis GEO nearest-rider candidate discovery, 30s configurable rider offers (`GET /api/riders/{id}/offers`, `POST /api/riders/{id}/offers/{offerId}/accept`, `POST /api/riders/{id}/offers/{offerId}/reject`), strict PostgreSQL lock ordering (`orders -> dispatch_workflows -> dispatch_offers -> riders`) with partial unique indexes, offer expiration cascade, assigned-rider `PICKED_UP -> DELIVERED` capacity release, and Micrometer `tomato.dispatch.*` observability metrics.
+- **Phase 5** added **Asynchronous Dispatch Engine, Rider Offers & Concurrency Safety**: transactional outbox (`V5__dispatch_engine.sql`), `@TransactionalEventListener(AFTER_COMMIT)` `@Async` dispatch worker + `FOR UPDATE SKIP LOCKED` recovery poller, Redis GEO nearest-rider candidate discovery, 30s configurable rider offers (`GET /api/riders/{id}/offers`, `POST /api/riders/{id}/offers/{offerId}/accept`, `POST /api/riders/{id}/offers/{offerId}/reject`), strict PostgreSQL lock ordering (`orders -> dispatch_workflows -> dispatch_offers -> riders`) with partial unique indexes, offer expiration cascade, assigned-rider `PICKED_UP -> DELIVERED` capacity release, and Micrometer `tomato.dispatch.*` observability metrics.
+- **Phase 6** adds **Real-Time Order Tracking, SSE & ETA Calculation**: `GET /api/orders/{id}/track` (`text/event-stream`), committed initial snapshot recovery with `Last-Event-ID` monotonic sequence ordering, after-commit domain event streaming (`order_status`, `rider_assigned`, `rider_location`, `eta_update`, `order_delivered`, `order_cancelled`, `heartbeat`), isolated per-order routing for multi-order riders, Haversine `EtaCalculationService` with stage-aware pre/post-pickup estimates, bounded SSE connection management, and Micrometer `tomato.tracking.*` metrics.
 
 ---
 
@@ -47,6 +48,9 @@ com.tomato
 │                 # DispatchWorkerService, DispatchExpirationService, RiderOfferService, DefaultOrderDispatchHook,
 │                 # DispatchOutboxListener, DispatchWorkerScheduler, DispatchExpirationScheduler,
 │                 # RiderOfferController, AdminDispatchController, DispatchMetrics
+├── tracking/     # OrderTrackingController, OrderTrackingService, OrderTrackingAuthorizationService,
+│                 # TrackingRouter, InMemoryTrackingRouter, TrackingEventPublisher, InMemoryTrackingEventPublisher,
+│                 # EtaCalculationService, TrackingDomainEventListener, SseHeartbeatScheduler, TrackingMetrics, DTOs
 └── payment/      # Payment, PaymentWebhookEvent, PaymentWebhookAttempt, MockPaymentProvider, PaymentService,
                   # WebhookSignatureService, PaymentWebhookService, WebhookProcessingTxService,
                   # DatabaseOrderPaymentEligibilityChecker, PaymentController, PaymentWebhookController
@@ -99,6 +103,13 @@ Required environment variables:
 | `DISPATCH_EXPIRATION_CHECK_INTERVAL_MS` | Expired pending offer sweep interval | Default `2000` ms |
 | `DISPATCH_EXHAUSTED_RETRY_DELAY_SECONDS` | Cooldown before retrying an `EXHAUSTED` workflow | Default `30` seconds |
 | `DISPATCH_WORKER_ENABLED` | Enable async dispatch & expiration background workers | Default `true` |
+| `TRACKING_SSE_TIMEOUT_MS` | Maximum idle/stream SSE connection timeout | Default `1800000` (30 min) |
+| `TRACKING_SSE_HEARTBEAT_INTERVAL_MS` | Interval for SSE `heartbeat` frames | Default `15000` ms |
+| `TRACKING_SSE_MAX_CONNECTIONS_PER_ORDER` | Maximum concurrent SSE streams per order | Default `20` |
+| `TRACKING_SSE_MAX_TOTAL_CONNECTIONS` | Maximum concurrent SSE streams per instance | Default `5000` |
+| `TRACKING_ETA_AVERAGE_SPEED_KMH` | Nominal rider speed used in Haversine ETA calculation | Default `25` km/h |
+| `TRACKING_ETA_PICKUP_BUFFER_MINUTES` | Pre-pickup restaurant handoff buffer added before `PICKED_UP` | Default `3` min |
+| `TRACKING_ETA_MINIMUM_SPEED_KMH` | Floor speed preventing unrealistic ETA inflation | Default `5` km/h |
 
 ---
 
@@ -341,6 +352,53 @@ curl http://localhost:8080/api/admin/dispatch/orders/<ORDER_UUID> \
   -H "Authorization: Bearer <ADMIN_JWT>"
 ```
 
+### Real-Time Order Tracking, SSE & ETA Calculation (Phase 6)
+
+#### Subscribe to Order SSE Stream (`GET /api/orders/{id}/track`)
+```bash
+curl -N http://localhost:8080/api/orders/<ORDER_UUID>/track \
+  -H "Authorization: Bearer <CUSTOMER_JWT>" \
+  -H "Accept: text/event-stream"
+```
+
+- **Authorization:** Owning `CUSTOMER`, owning `RESTAURANT`, and `ADMIN` may subscribe. `RIDER` callers receive `403 Forbidden`; non-owning customers/restaurants receive non-disclosing `404 Not Found`; unauthenticated calls receive `401 Unauthorized` before opening a stream.
+- **Event Types:**
+  - `snapshot`: initial committed state (`order_id`, `order_status`, `rider` coordinates if fresh in Redis GEO, Haversine `eta` estimate, `recovery_mode: "LATEST_SNAPSHOT"`).
+  - `order_status`: emitted after PostgreSQL commit on transitions (`PLACED`, `ACCEPTED`, `READY`, `PICKED_UP`, `DELIVERED`, `CANCELLED`).
+  - `rider_assigned`: emitted after atomic offer acceptance (`rider_id`, `assigned_at`, initial `eta`).
+  - `rider_location`: emitted on each live rider GPS ping for that rider's active assigned `READY`/`PICKED_UP` orders only (cross-customer isolation enforced).
+  - `eta_update`: Haversine distance + configurable speed estimate (`rider -> restaurant -> delivery + pickup_buffer` before `PICKED_UP`; `rider -> delivery` after `PICKED_UP`). Unavailable before assignment or when rider GPS is stale/offline.
+  - `order_delivered` / `order_cancelled`: terminal notification followed by clean SSE completion.
+  - `heartbeat`: periodic keep-alive (`TRACKING_SSE_HEARTBEAT_INTERVAL_MS=15000`) detecting dead sockets.
+- **Reconnection & Limitations:** Clients may pass `Last-Event-ID: <orderId>:<seq>` on reconnect; recovery delivers the **latest committed snapshot** (not full historical event replay) with a strictly higher monotonic `sequence` so stale client state cannot regress. Routing currently uses `InMemoryTrackingRouter` behind `TrackingRouter` (single-instance scope; multi-instance fan-out requires replacing the router with Redis Pub/Sub).
+
+#### Secure Browser Client Example (`fetch` Streaming)
+Standard browser `EventSource` does not support custom `Authorization` headers. Rather than exposing long-lived JWTs in URL query strings, use a `fetch` stream reader:
+
+```javascript
+async function streamOrderTracking(orderId, jwtToken, onEvent) {
+  let lastEventId = null;
+  const headers = {
+    Authorization: `Bearer ${jwtToken}`,
+    Accept: "text/event-stream",
+  };
+  if (lastEventId) headers["Last-Event-ID"] = lastEventId;
+
+  const response = await fetch(`/api/orders/${orderId}/track`, { headers });
+  if (!response.ok) throw new Error(`Tracking denied (${response.status})`);
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    // Split on \n\n to parse id:, event:, and JSON data: frames cleanly
+  }
+}
+```
+
 ---
 
 ## Running Tests
@@ -364,4 +422,5 @@ Full suite (unit tests + Testcontainers PostgreSQL integration tests):
 - **Phase 3 (Complete):** Mock payment initiation, `V3__payment_management.sql` (`payments`, `payment_webhook_events`, `payment_webhook_attempts`), raw-body HMAC-SHA256 webhook verification (`POST /api/payments/webhook`), timestamp tolerance replay protection, durable event idempotency, PostgreSQL `OrderPaymentEligibilityChecker` integration, and webhook security/concurrency tests.
 - **Phase 4 (Complete):** `V4__rider_management_extensions.sql`, `POST /api/riders/{id}/location`, `PATCH /api/riders/me/availability`, Redis 7 GEO/ZSET/HASH Lua integration, `RiderLocationQueryService` (`GEOSEARCH`), `RiderDispatchEligibilityService`, clock-driven 60s background offline monitor, `503` Redis outage handling, and PostgreSQL+Redis Testcontainers suites.
 - **Phase 5 (Complete):** Asynchronous outbox dispatch engine (`V5__dispatch_engine.sql`), `@TransactionalEventListener(AFTER_COMMIT)` fast wakeup + `FOR UPDATE SKIP LOCKED` recovery poller, nearest-rider Redis GEO cascade, 30s offer timeout expiration, `GET /api/riders/{id}/offers`, `POST /api/riders/{id}/offers/{offerId}/accept`, `POST /api/riders/{id}/offers/{offerId}/reject`, atomic PostgreSQL locking & capacity enforcement, `READY -> PICKED_UP -> DELIVERED` rider transitions with idempotent capacity release, Micrometer metrics, and 7-scenario PostgreSQL Testcontainers concurrency verification.
-- **Planned (Phases 6–8):** Live order/rider WebSocket streaming, push notifications, trusted menu catalogue pricing, Kafka event streaming integration, and AI customer support.
+- **Phase 6 (Complete):** Real-time `SseEmitter` order tracking (`GET /api/orders/{id}/track`), strict pre-stream authorization & cross-customer isolation, after-commit event propagation (`order_status`, `rider_assigned`, `rider_location`, `eta_update`, `order_delivered`, `order_cancelled`, `heartbeat`), explainable stage-aware Haversine `EtaCalculationService`, `Last-Event-ID` snapshot recovery, bounded SSE subscriber lifecycle + graceful `ContextClosedEvent` shutdown, and `OrderTrackingSseFoundationIT` / `OrderTrackingLifecycleAndReconnectIT` / `OrderTrackingEventIsolationIT` Testcontainers verification.
+- **Planned (Phases 7–8):** AI customer support assistant, multi-instance Redis Pub/Sub SSE broadcast fan-out, Kafka event streaming integration, and trusted menu catalogue pricing.

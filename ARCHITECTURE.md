@@ -4,7 +4,54 @@
 
 Tomato Live is architected as a **package-by-feature modular monolith** targeting 50,000 daily orders, 100+ concurrent riders, and 300 simultaneous dispatch requests in a single city.
 
-Domain modules (`user`, `customer`, `restaurant`, `rider`, `admin`, `order`, `payment`, `dispatch`) remain isolated behind explicit package boundaries and interfaces (`OrderPaymentEligibilityChecker` for payments; `OrderDispatchHook` between `order` and `dispatch`; `RiderLocationQueryService`, `RiderLocationStore`, and `RiderDispatchEligibilityService` between `dispatch` and `rider`).
+Domain modules (`user`, `customer`, `restaurant`, `rider`, `admin`, `order`, `payment`, `dispatch`, `tracking`) remain isolated behind explicit package boundaries and interfaces (`OrderPaymentEligibilityChecker` for payments; `OrderDispatchHook` between `order` and `dispatch`; `RiderLocationQueryService`, `RiderLocationStore`, and `RiderDispatchEligibilityService` between `dispatch` and `rider`; and Spring domain events + `TrackingRouter` / `TrackingEventPublisher` / `TrackingEtaCalculator` for Phase 6 live tracking).
+
+---
+
+## 1B. Real-Time Order Tracking & ETA Architecture (Phase 6)
+
+```text
+Rider App
+   |
+   | Location ping
+   v
+Rider Location API
+   |
+   +------> Redis GEO
+   |
+   v
+Tracking Event Publisher
+   |
+   v
+Event Broker / Tracking Router
+   |
+   v
+Order-specific SSE Subscribers
+   |
+   v
+Customer App
+
+Order Service
+   |
+   | Status / Assignment Events
+   v
+Event Publisher
+   |
+   v
+Tracking Router
+   |
+   v
+Customer SSE Stream
+
+ETA Service
+   |
+   +------> Rider Location
+   +------> Restaurant Coordinates
+   +------> Customer Coordinates
+   |
+   v
+Estimated Arrival Time
+```
 
 ---
 
@@ -87,7 +134,7 @@ Nearby Search Excludes Offline Riders
 
 ---
 
-## 3. Component Diagram (Phases 1–5 Implemented)
+## 3. Component Diagram (Phases 1–6 Implemented)
 
 ```mermaid
 flowchart TB
@@ -102,6 +149,7 @@ flowchart TB
     SecurityFilter --> OfferCtrl["RiderOfferController (/api/riders/{id}/offers*)"]
     SecurityFilter --> AdminCtrl["AdminController + AdminRiderController + AdminDispatchController (/api/admin/*)"]
     SecurityFilter --> OrderCtrl["OrderController (/api/orders/*)"]
+    SecurityFilter --> TrackCtrl["OrderTrackingController (GET /api/orders/{id}/track SSE)"]
     SecurityFilter --> PayCtrl["PaymentController (/api/payments/*)"]
 
     OrderCtrl --> OrderSvc["OrderService + OrderStatusService"]
@@ -125,6 +173,15 @@ flowchart TB
     Monitor["RiderOfflineMonitor (@Scheduled)"] --> OfflineSvc["RiderOfflineDetectionService"]
     OfflineSvc --> LocStore
 
+    TrackCtrl --> TrackSvc["OrderTrackingService"]
+    TrackSvc --> TrackAuth["OrderTrackingAuthorizationService"]
+    TrackSvc --> EtaSvc["EtaCalculationService (Haversine)"]
+    TrackSvc --> TrackRouter["InMemoryTrackingRouter (Bounded SseEmitter)"]
+    TrackListener["TrackingDomainEventListener (@Async AFTER_COMMIT)"] --> TrackPub["InMemoryTrackingEventPublisher"]
+    TrackPub --> TrackRouter
+    TrackPub --> EtaSvc
+    HeartbeatSched["SseHeartbeatScheduler (@Scheduled)"] --> TrackRouter
+
     OrderSvc --> Postgres[("PostgreSQL 16 (Flyway V1-V5)")]
     PaymentSvc --> Postgres
     WebhookSvc --> Postgres
@@ -134,6 +191,7 @@ flowchart TB
     OfferSvc --> Postgres
     ExpSvc --> Postgres
     OfflineSvc --> Postgres
+    TrackSvc --> Postgres
     LocStore --> Redis[("Redis 7 (GEO / ZSET / HASH)")]
 ```
 
@@ -374,12 +432,18 @@ stateDiagram-v2
 2. **Offline Detection (`RiderOfflineDetectionService`):**
    - Runs periodically using injectable `Clock` (`systemUtcClock` in prod) and an atomic Lua sweep over `ZRANGEBYSCORE tomato:riders:last_seen -inf cutoffEpochMs`, removing stale members from both `last_seen` and `geo`, marking Redis availability `OFFLINE`, and executing one batch PG `UPDATE` only when expired riders are found.
    - Even before the sweep runs, `RedisRiderLocationQueryService` and `DefaultRiderDispatchEligibilityService` reject expired heartbeats in real time.
-4. **Order Idempotency, Status Locking & Payment Webhook Durability (Phases 2–3 Preserved):**
+4. **Real-Time SSE Tracking & Transaction Isolation (Phase 6):**
+   - `OrderTrackingService.openTrackingStream` reads the committed order snapshot inside a brief read-only transaction and closes it BEFORE opening or flushing `SseEmitter` network I/O.
+   - `TrackingDomainEventListener` uses `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` + `@Async("trackingTaskExecutor")` for `OrderStatusChangedEvent` and `RiderAssignedEvent`, guaranteeing rolled-back transactions never leak events to SSE clients.
+   - `RiderLocationUpdatedEvent` fires only after atomic Redis GEO persistence succeeds; `InMemoryTrackingEventPublisher` reads `findByAssignedRiderIdAndStatusIn` (`READY`, `PICKED_UP` via `idx_orders_assigned_rider_status`) only when active subscribers exist and routes isolated per-order `rider_location` and recalculated Haversine `eta_update` payloads.
+   - `InMemoryTrackingRouter` caps per-order and total `SseEmitter` instances (`20` / `5000`), synchronizes writes per session, ignores duplicate statuses, increments monotonic per-order sequences (`Last-Event-ID` snapshot recovery), and completes all open emitters on `ContextClosedEvent` / `@PreDestroy` prior to Tomcat graceful shutdown.
+   - **Single-Instance Scope:** Cross-instance SSE delivery requires swapping `InMemoryTrackingRouter` / `InMemoryTrackingEventPublisher` with a Redis Pub/Sub broker and is not claimed in Phase 6.
+5. **Order Idempotency, Status Locking & Payment Webhook Durability (Phases 2–3 Preserved):**
    - `REQUIRES_NEW` transaction boundaries, `SELECT ... FOR UPDATE` row locks (orders locked before payments), partial unique `uq_payments_order_succeeded`, and raw-body HMAC-SHA256 verification remain intact.
 
 ---
 
 ## 7. Planned Future Modules (Not Yet Implemented)
 
-The following capabilities remain deferred to Phases 6–8:
-- **Phase 6+:** WebSockets/live tracking push, notifications, Kafka event streaming integration, trusted menu catalogue pricing, and AI customer support
+The following capabilities remain deferred to Phases 7–8:
+- **Phase 7–8:** AI customer support integration, multi-instance Redis Pub/Sub SSE broadcast fan-out, Kafka event streaming integration, and trusted restaurant menu catalogue pricing

@@ -309,7 +309,7 @@ public class InMemoryTrackingRouter implements TrackingRouter {
                     }
                     emitter.send(builder);
                     return true;
-                } catch (IOException | IllegalStateException ex) {
+                } catch (Exception ex) {
                     log.debug("Closing broken SSE session sessionId={} orderId={}: {}",
                             sessionId, orderId, ex.getClass().getSimpleName());
                     return false;
