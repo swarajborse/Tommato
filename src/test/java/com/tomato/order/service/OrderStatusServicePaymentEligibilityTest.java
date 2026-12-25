@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
@@ -52,6 +53,8 @@ class OrderStatusServicePaymentEligibilityTest {
     private OrderPaymentEligibilityChecker paymentEligibilityChecker;
     @Mock
     private OrderDispatchHook orderDispatchHook;
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
 
     private OrderStatusService orderStatusService;
 
@@ -74,7 +77,8 @@ class OrderStatusServicePaymentEligibilityTest {
                 paymentEligibilityChecker,
                 OrderPolicyProperties.defaults(),
                 orderDispatchHook,
-                new OrderMapper()
+                new OrderMapper(),
+                eventPublisher
         );
 
         User custUser = new User("Customer", "cust@test.com", "hash", Role.CUSTOMER, "9876543210");

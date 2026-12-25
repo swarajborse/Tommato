@@ -116,13 +116,11 @@ public class InMemoryTrackingRouter implements TrackingRouter {
     }
 
     @Override
-    public void broadcastToOrder(UUID orderId, String eventName, Object payload) {
+    public void broadcastToOrder(UUID orderId, String eventName, String eventId, long sequence, Object payload) {
         CopyOnWriteArraySet<ManagedSession> sessions = orderSubscribers.get(orderId);
         if (sessions == null || sessions.isEmpty()) {
             return;
         }
-        long sequence = nextSequence(orderId, 0L);
-        String eventId = formatEventId(orderId, sequence);
         for (ManagedSession session : sessions) {
             deliverToSession(session, eventName, eventId, sequence, payload);
         }
@@ -132,24 +130,23 @@ public class InMemoryTrackingRouter implements TrackingRouter {
     public void broadcastToOrderWithTerminalCompletion(
             UUID orderId,
             String statusEventName,
+            String statusEventId,
+            long statusSequence,
             Object statusPayload,
             String terminalEventName,
+            String terminalEventId,
+            long terminalSequence,
             Object terminalPayload
     ) {
         CopyOnWriteArraySet<ManagedSession> sessions = orderSubscribers.get(orderId);
         if (sessions == null || sessions.isEmpty()) {
             return;
         }
-        long statusSeq = nextSequence(orderId, 0L);
-        String statusEventId = formatEventId(orderId, statusSeq);
-        long terminalSeq = nextSequence(orderId, statusSeq);
-        String terminalEventId = formatEventId(orderId, terminalSeq);
-
         List<ManagedSession> snapshot = new ArrayList<>(sessions);
         for (ManagedSession session : snapshot) {
-            boolean statusOk = deliverToSession(session, statusEventName, statusEventId, statusSeq, statusPayload);
+            boolean statusOk = deliverToSession(session, statusEventName, statusEventId, statusSequence, statusPayload);
             if (statusOk && terminalEventName != null && terminalPayload != null) {
-                deliverToSession(session, terminalEventName, terminalEventId, terminalSeq, terminalPayload);
+                deliverToSession(session, terminalEventName, terminalEventId, terminalSequence, terminalPayload);
             }
             completeSession(session);
         }

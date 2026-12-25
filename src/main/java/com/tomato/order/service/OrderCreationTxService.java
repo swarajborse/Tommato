@@ -1,5 +1,6 @@
 package com.tomato.order.service;
 
+import com.tomato.common.event.OrderStatusChangedEvent;
 import com.tomato.common.exception.BadRequestException;
 import com.tomato.common.exception.ResourceNotFoundException;
 import com.tomato.customer.entity.Customer;
@@ -18,8 +19,10 @@ import com.tomato.order.repository.OrderRepository;
 import com.tomato.order.repository.OrderStatusHistoryRepository;
 import com.tomato.restaurant.entity.Restaurant;
 import com.tomato.restaurant.repository.RestaurantRepository;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -34,6 +37,7 @@ public class OrderCreationTxService {
     private final OrderStatusHistoryRepository orderStatusHistoryRepository;
     private final OrderIdempotencyRepository orderIdempotencyRepository;
     private final OrderMapper orderMapper;
+    private final ApplicationEventPublisher eventPublisher;
 
     public OrderCreationTxService(
             CustomerRepository customerRepository,
@@ -41,7 +45,8 @@ public class OrderCreationTxService {
             OrderRepository orderRepository,
             OrderStatusHistoryRepository orderStatusHistoryRepository,
             OrderIdempotencyRepository orderIdempotencyRepository,
-            OrderMapper orderMapper
+            OrderMapper orderMapper,
+            ApplicationEventPublisher eventPublisher
     ) {
         this.customerRepository = customerRepository;
         this.restaurantRepository = restaurantRepository;
@@ -49,6 +54,7 @@ public class OrderCreationTxService {
         this.orderStatusHistoryRepository = orderStatusHistoryRepository;
         this.orderIdempotencyRepository = orderIdempotencyRepository;
         this.orderMapper = orderMapper;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional(readOnly = true)
@@ -130,6 +136,18 @@ public class OrderCreationTxService {
         );
 
         OrderResponse response = orderMapper.toOrderResponse(savedOrder);
+        eventPublisher.publishEvent(new OrderStatusChangedEvent(
+                savedOrder.getId(),
+                null,
+                OrderStatus.PLACED,
+                null,
+                restaurant.getLatitude(),
+                restaurant.getLongitude(),
+                savedOrder.getDeliveryLatitude(),
+                savedOrder.getDeliveryLongitude(),
+                "Order placed",
+                savedOrder.getCreatedAt() != null ? savedOrder.getCreatedAt() : Instant.now()
+        ));
         return new OrderService.OrderCreationResult(response, HttpStatus.CREATED);
     }
 }

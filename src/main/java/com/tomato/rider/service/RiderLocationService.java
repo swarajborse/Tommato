@@ -1,5 +1,6 @@
 package com.tomato.rider.service;
 
+import com.tomato.common.event.RiderLocationUpdatedEvent;
 import com.tomato.common.exception.BadRequestException;
 import com.tomato.common.exception.ForbiddenOperationException;
 import com.tomato.common.exception.ResourceNotFoundException;
@@ -13,6 +14,7 @@ import com.tomato.user.enums.Role;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -23,17 +25,20 @@ public class RiderLocationService {
     private final RiderLocationStore locationStore;
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
+    private final ApplicationEventPublisher eventPublisher;
 
     public RiderLocationService(
             RiderRepository riderRepository,
             RiderLocationStore locationStore,
             Clock clock,
-            TransactionTemplate transactionTemplate
+            TransactionTemplate transactionTemplate,
+            ApplicationEventPublisher eventPublisher
     ) {
         this.riderRepository = riderRepository;
         this.locationStore = locationStore;
         this.clock = clock;
         this.transactionTemplate = transactionTemplate;
+        this.eventPublisher = eventPublisher;
     }
 
     public RiderLocationUpdateResponse updateRiderLocation(
@@ -67,6 +72,13 @@ public class RiderLocationService {
         if (authorized.previousStatus() != targetStatus) {
             transactionTemplate.executeWithoutResult(tx -> syncTransition(authorized.riderId(), targetStatus, serverReceiveTime));
         }
+
+        eventPublisher.publishEvent(new RiderLocationUpdatedEvent(
+                authorized.riderId(),
+                request.lat(),
+                request.lng(),
+                serverReceiveTime
+        ));
 
         return new RiderLocationUpdateResponse(
                 authorized.riderId(),

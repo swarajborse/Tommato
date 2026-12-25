@@ -16,9 +16,19 @@ public interface TrackingRouter {
 
     boolean deliverToSession(SubscriptionSession session, String eventName, String eventId, long sequence, Object payload);
 
-    void broadcastToOrder(UUID orderId, String eventName, Object payload);
+    void broadcastToOrder(UUID orderId, String eventName, String eventId, long sequence, Object payload);
 
-    void broadcastToOrderWithTerminalCompletion(UUID orderId, String statusEventName, Object statusPayload, String terminalEventName, Object terminalPayload);
+    void broadcastToOrderWithTerminalCompletion(
+            UUID orderId,
+            String statusEventName,
+            String statusEventId,
+            long statusSequence,
+            Object statusPayload,
+            String terminalEventName,
+            String terminalEventId,
+            long terminalSequence,
+            Object terminalPayload
+    );
 
     void completeSession(SubscriptionSession session);
 

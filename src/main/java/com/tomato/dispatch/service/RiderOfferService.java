@@ -1,6 +1,7 @@
 package com.tomato.dispatch.service;
 
 import com.tomato.common.enums.ErrorCode;
+import com.tomato.common.event.RiderAssignedEvent;
 import com.tomato.common.exception.ForbiddenOperationException;
 import com.tomato.common.exception.ResourceNotFoundException;
 import com.tomato.common.exception.ServiceUnavailableException;
@@ -297,6 +298,17 @@ public class RiderOfferService {
                 rider.getId(),
                 DispatchHistoryEventType.OFFER_ACCEPTED,
                 "Offer accepted atomically by rider"
+        ));
+
+        eventPublisher.publishEvent(new RiderAssignedEvent(
+                order.getId(),
+                rider.getId(),
+                order.getStatus(),
+                order.getRestaurant().getLatitude(),
+                order.getRestaurant().getLongitude(),
+                order.getDeliveryLatitude(),
+                order.getDeliveryLongitude(),
+                now
         ));
 
         RiderOfferActionResponse response = new RiderOfferActionResponse(

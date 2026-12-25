@@ -25,6 +25,7 @@ import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionCallback;
@@ -37,11 +38,13 @@ class RiderLocationServiceTest {
     private final RiderRepository riderRepository = mock(RiderRepository.class);
     private final RiderLocationStore locationStore = mock(RiderLocationStore.class);
     private final TransactionTemplate transactionTemplate = immediateTransactionTemplate();
+    private final ApplicationEventPublisher eventPublisher = mock(ApplicationEventPublisher.class);
     private final RiderLocationService locationService = new RiderLocationService(
             riderRepository,
             locationStore,
             Clock.fixed(FIXED_SERVER_NOW, ZoneOffset.UTC),
-            transactionTemplate
+            transactionTemplate,
+            eventPublisher
     );
 
     @Test

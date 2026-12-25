@@ -1,5 +1,6 @@
 package com.tomato.order.service;
 
+import com.tomato.common.event.OrderStatusChangedEvent;
 import com.tomato.common.exception.BadRequestException;
 import com.tomato.common.exception.ForbiddenOperationException;
 import com.tomato.common.exception.ResourceNotFoundException;
@@ -20,7 +21,9 @@ import com.tomato.rider.entity.Rider;
 import com.tomato.rider.repository.RiderRepository;
 import com.tomato.security.authentication.UserPrincipal;
 import com.tomato.user.enums.Role;
+import java.time.Instant;
 import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -38,6 +41,7 @@ public class OrderStatusService {
     private final OrderPolicyProperties orderPolicyProperties;
     private final OrderDispatchHook orderDispatchHook;
     private final OrderMapper orderMapper;
+    private final ApplicationEventPublisher eventPublisher;
 
     public OrderStatusService(
             OrderRepository orderRepository,
@@ -49,7 +53,8 @@ public class OrderStatusService {
             OrderPaymentEligibilityChecker paymentEligibilityChecker,
             OrderPolicyProperties orderPolicyProperties,
             OrderDispatchHook orderDispatchHook,
-            OrderMapper orderMapper
+            OrderMapper orderMapper,
+            ApplicationEventPublisher eventPublisher
     ) {
         this.orderRepository = orderRepository;
         this.orderStatusHistoryRepository = orderStatusHistoryRepository;
@@ -61,6 +66,7 @@ public class OrderStatusService {
         this.orderPolicyProperties = orderPolicyProperties;
         this.orderDispatchHook = orderDispatchHook;
         this.orderMapper = orderMapper;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -103,7 +109,20 @@ public class OrderStatusService {
 
         // Initialize items inside transaction before mapping DTO
         savedOrder.getItems().size();
-        return orderMapper.toOrderResponse(savedOrder);
+        OrderResponse response = orderMapper.toOrderResponse(savedOrder);
+        eventPublisher.publishEvent(new OrderStatusChangedEvent(
+                savedOrder.getId(),
+                currentStatus,
+                targetStatus,
+                savedOrder.getAssignedRider() != null ? savedOrder.getAssignedRider().getId() : null,
+                savedOrder.getRestaurant().getLatitude(),
+                savedOrder.getRestaurant().getLongitude(),
+                savedOrder.getDeliveryLatitude(),
+                savedOrder.getDeliveryLongitude(),
+                normalizedReason,
+                Instant.now()
+        ));
+        return response;
     }
 
     private void verifyCallerOwnershipAndRolePermission(
