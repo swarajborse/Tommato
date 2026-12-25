@@ -112,3 +112,18 @@ tomato:
       average-speed-kmh: ${TRACKING_ETA_AVERAGE_SPEED_KMH:25}
       pickup-buffer-minutes: ${TRACKING_ETA_PICKUP_BUFFER_MINUTES:3}
       minimum-speed-kmh: ${TRACKING_ETA_MINIMUM_SPEED_KMH:5}
+  ai:
+    enabled: ${AI_ENABLED:false}
+    provider: ${AI_PROVIDER:}
+    base-url: ${AI_BASE_URL:https://api.openai.com/v1}
+    api-key: ${AI_API_KEY:}
+    model: ${AI_MODEL:}
+    timeout-ms: ${AI_TIMEOUT_MS:10000}
+    max-output-tokens: ${AI_MAX_OUTPUT_TOKENS:250}
+    max-question-length: ${AI_MAX_QUESTION_LENGTH:500}
+    rate-limit-per-minute: ${AI_RATE_LIMIT_PER_MINUTE:30}
+    delay-thresholds:
+      restaurant-preparation-minutes: ${DELAY_RESTAURANT_PREP_MINUTES:20}
+      dispatch-wait-minutes: ${DELAY_DISPATCH_WAIT_MINUTES:5}
+      delivery-travel-buffer-minutes: ${DELAY_TRAVEL_BUFFER_MINUTES:10}
+      rider-stale-seconds: ${DELAY_RIDER_STALE_SECONDS:60}

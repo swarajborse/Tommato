@@ -101,6 +101,30 @@ public class OrderService {
         return orderMapper.toOrderResponse(order);
     }
 
+    /**
+     * Read-only support/tracking snapshot enforcing ownership checks without exposing customer PII.
+     */
+    @Transactional(readOnly = true)
+    public OrderSupportSnapshot getAuthorizedOrderSupportSnapshot(UUID orderId, UserPrincipal principal) {
+        Order order = orderRepository.findWithTrackingAssociationsById(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found"));
+        verifyReadAccess(order, principal);
+        return new OrderSupportSnapshot(
+                order.getId(),
+                order.getStatus(),
+                order.getCreatedAt(),
+                order.getUpdatedAt(),
+                order.getTotal(),
+                order.getCurrency(),
+                order.getAssignedRider() != null ? order.getAssignedRider().getId() : null,
+                order.getAssignedAt(),
+                order.getRestaurant().getLatitude(),
+                order.getRestaurant().getLongitude(),
+                order.getDeliveryLatitude(),
+                order.getDeliveryLongitude()
+        );
+    }
+
     @Transactional(readOnly = true)
     public List<OrderStatusHistoryResponse> getOrderHistory(UUID orderId, UserPrincipal principal) {
         Order order = orderRepository.findById(orderId)
@@ -160,5 +184,21 @@ public class OrderService {
     }
 
     public record OrderCreationResult(OrderResponse order, HttpStatus httpStatus) {
+    }
+
+    public record OrderSupportSnapshot(
+            UUID orderId,
+            com.tomato.order.enums.OrderStatus status,
+            java.time.Instant createdAt,
+            java.time.Instant updatedAt,
+            java.math.BigDecimal total,
+            String currency,
+            UUID assignedRiderId,
+            java.time.Instant assignedAt,
+            Double restaurantLatitude,
+            Double restaurantLongitude,
+            Double deliveryLatitude,
+            Double deliveryLongitude
+    ) {
     }
 }

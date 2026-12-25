@@ -5,6 +5,7 @@ import com.tomato.dispatch.config.DispatchProperties;
 import com.tomato.payment.security.PaymentWebhookProperties;
 import com.tomato.rider.config.RiderLocationProperties;
 import com.tomato.security.jwt.JwtProperties;
+import com.tomato.support.config.SupportAiProperties;
 import com.tomato.tracking.config.TrackingProperties;
 import jakarta.annotation.PostConstruct;
 import java.nio.charset.StandardCharsets;
@@ -26,6 +27,7 @@ public class StartupSecretsValidator {
     private final RiderLocationProperties riderLocationProperties;
     private final DispatchProperties dispatchProperties;
     private final TrackingProperties trackingProperties;
+    private final SupportAiProperties supportAiProperties;
 
     public StartupSecretsValidator(
             Environment environment,
@@ -34,7 +36,8 @@ public class StartupSecretsValidator {
             PaymentWebhookProperties paymentWebhookProperties,
             RiderLocationProperties riderLocationProperties,
             DispatchProperties dispatchProperties,
-            TrackingProperties trackingProperties
+            TrackingProperties trackingProperties,
+            SupportAiProperties supportAiProperties
     ) {
         this.environment = environment;
         this.jwtProperties = jwtProperties;
@@ -43,6 +46,7 @@ public class StartupSecretsValidator {
         this.riderLocationProperties = riderLocationProperties;
         this.dispatchProperties = dispatchProperties;
         this.trackingProperties = trackingProperties;
+        this.supportAiProperties = supportAiProperties;
     }
 
     @PostConstruct
@@ -64,6 +68,7 @@ public class StartupSecretsValidator {
         validateRiderLocationConfiguration();
         validateDispatchConfiguration();
         validateTrackingConfiguration();
+        validateSupportAiConfiguration();
 
         if (environment.acceptsProfiles(Profiles.of("prod"))) {
             if (isPlaceholder(jwtSecret)) {
@@ -131,6 +136,22 @@ public class StartupSecretsValidator {
                 || eta.averageSpeedKmh() < eta.minimumSpeedKmh()
                 || eta.pickupBufferMinutes() < 0) {
             throw new IllegalStateException("Tracking ETA speed bounds and pickup buffer must be valid");
+        }
+    }
+
+    private void validateSupportAiConfiguration() {
+        SupportAiProperties.DelayThresholds thresholds = supportAiProperties.delayThresholds();
+        if (supportAiProperties.timeoutMs() <= 0
+                || supportAiProperties.maxOutputTokens() <= 0
+                || supportAiProperties.maxQuestionLength() <= 0
+                || supportAiProperties.rateLimitPerMinute() <= 0) {
+            throw new IllegalStateException("AI support timeout, token cap, question length, and rate limit must be positive");
+        }
+        if (thresholds.restaurantPreparationMinutes() <= 0
+                || thresholds.dispatchWaitMinutes() <= 0
+                || thresholds.deliveryTravelBufferMinutes() < 0
+                || thresholds.riderStaleSeconds() <= 0) {
+            throw new IllegalStateException("Delay analysis thresholds must be positive");
         }
     }
 

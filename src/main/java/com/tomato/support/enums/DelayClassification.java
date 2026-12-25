@@ -1,0 +1,11 @@
+package com.tomato.support.enums;
+
+public enum DelayClassification {
+    RESTAURANT_PREPARATION_DELAY,
+    DISPATCH_DELAY,
+    RIDER_UNAVAILABLE,
+    RIDER_ACCEPTANCE_DELAY,
+    RIDER_LOCATION_STALE,
+    DELIVERY_TRAVEL_DELAY,
+    UNKNOWN
+}
