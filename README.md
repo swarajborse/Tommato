@@ -7,7 +7,8 @@ Tomato Live is a high-reliability food delivery backend built to scale to **50,0
 - **Phase 3** added **Payment Webhook, HMAC Verification & Replay Protection**: PostgreSQL-backed `V3__payment_management.sql` (`payments`, `payment_webhook_events`, `payment_webhook_attempts`), mock payment initiation (`POST /api/payments/initiate`), raw-body HMAC-SHA256 webhook verification (`POST /api/payments/webhook`), timestamp replay protection, durable event idempotency, and live PostgreSQL `OrderPaymentEligibilityChecker` integration.
 - **Phase 4** added **Rider Management, Redis GEO, Location Ingestion & Offline Detection**: additive `V4__rider_management_extensions.sql`, `POST /api/riders/{id}/location`, `PATCH /api/riders/me/availability`, atomic Redis 7 Lua scripts across `tomato:riders:geo`, `tomato:riders:last_seen`, and `tomato:riders:availability`, background 60s offline detection, `RiderLocationQueryService` (`GEOSEARCH`), and `RiderDispatchEligibilityService`.
 - **Phase 5** added **Asynchronous Dispatch Engine, Rider Offers & Concurrency Safety**: transactional outbox (`V5__dispatch_engine.sql`), `@TransactionalEventListener(AFTER_COMMIT)` `@Async` dispatch worker + `FOR UPDATE SKIP LOCKED` recovery poller, Redis GEO nearest-rider candidate discovery, 30s configurable rider offers (`GET /api/riders/{id}/offers`, `POST /api/riders/{id}/offers/{offerId}/accept`, `POST /api/riders/{id}/offers/{offerId}/reject`), strict PostgreSQL lock ordering (`orders -> dispatch_workflows -> dispatch_offers -> riders`) with partial unique indexes, offer expiration cascade, assigned-rider `PICKED_UP -> DELIVERED` capacity release, and Micrometer `tomato.dispatch.*` observability metrics.
-- **Phase 6** adds **Real-Time Order Tracking, SSE & ETA Calculation**: `GET /api/orders/{id}/track` (`text/event-stream`), committed initial snapshot recovery with `Last-Event-ID` monotonic sequence ordering, after-commit domain event streaming (`order_status`, `rider_assigned`, `rider_location`, `eta_update`, `order_delivered`, `order_cancelled`, `heartbeat`), isolated per-order routing for multi-order riders, Haversine `EtaCalculationService` with stage-aware pre/post-pickup estimates, bounded SSE connection management, and Micrometer `tomato.tracking.*` metrics.
+- **Phase 6** added **Real-Time Order Tracking, SSE & ETA Calculation**: `GET /api/orders/{id}/track` (`text/event-stream`), committed initial snapshot recovery with `Last-Event-ID` monotonic sequence ordering, after-commit domain event streaming (`order_status`, `rider_assigned`, `rider_location`, `eta_update`, `order_delivered`, `order_cancelled`, `heartbeat`), isolated per-order routing for multi-order riders, Haversine `EtaCalculationService` with stage-aware pre/post-pickup estimates, bounded SSE connection management, and Micrometer `tomato.tracking.*` metrics.
+- **Phase 7** adds **AI Support Agent, Backend Tool Calling & Delay Classification**: `POST /api/support/ask` (read-only grounded assistant orchestrated over 5 service-backed backend tools: `OrderLookup`, `OrderTimeline`, `RiderLocation`, `EtaTool`, `DispatchHistory`), `GET /api/admin/orders/{id}/delay-analysis` (deterministic evidence-based classification across 7 delay classes + confidence rules), environment-driven OpenAI-compatible HTTP client with strict grounding guard & deterministic fallback (`DETERMINISTIC_FALLBACK`), prompt-injection sanitization, per-user rate limiting (`429`), and Micrometer `tomato.support.*` metrics.
 
 ---
 
@@ -51,6 +52,10 @@ com.tomato
 ├── tracking/     # OrderTrackingController, OrderTrackingService, OrderTrackingAuthorizationService,
 │                 # TrackingRouter, InMemoryTrackingRouter, TrackingEventPublisher, InMemoryTrackingEventPublisher,
 │                 # EtaCalculationService, TrackingDomainEventListener, SseHeartbeatScheduler, TrackingMetrics, DTOs
+├── support/      # SupportController, AdminDelayAnalysisController, SupportService, SupportAgent,
+│                 # SupportIntentClassifier, OrderLookupTool, OrderTimelineTool, RiderLocationTool, EtaTool,
+│                 # DispatchHistoryTool, DelayAnalysisService, OpenAiCompatibleLlmClient,
+│                 # DeterministicSupportResponseGenerator, SupportPromptSanitizer, SupportGroundingGuard, SupportRateLimiter
 └── payment/      # Payment, PaymentWebhookEvent, PaymentWebhookAttempt, MockPaymentProvider, PaymentService,
                   # WebhookSignatureService, PaymentWebhookService, WebhookProcessingTxService,
                   # DatabaseOrderPaymentEligibilityChecker, PaymentController, PaymentWebhookController
@@ -110,6 +115,19 @@ Required environment variables:
 | `TRACKING_ETA_AVERAGE_SPEED_KMH` | Nominal rider speed used in Haversine ETA calculation | Default `25` km/h |
 | `TRACKING_ETA_PICKUP_BUFFER_MINUTES` | Pre-pickup restaurant handoff buffer added before `PICKED_UP` | Default `3` min |
 | `TRACKING_ETA_MINIMUM_SPEED_KMH` | Floor speed preventing unrealistic ETA inflation | Default `5` km/h |
+| `AI_ENABLED` | Enable external OpenAI-compatible HTTP LLM calls | Default `false` (deterministic fallback active) |
+| `AI_PROVIDER` | Informational provider label (e.g. `openai-compatible`) | Optional |
+| `AI_BASE_URL` | Base URL for Chat Completions endpoint | Default `https://api.openai.com/v1` |
+| `AI_API_KEY` | Provider API key (never committed; env only) | Required only when `AI_ENABLED=true` |
+| `AI_MODEL` | Target LLM model identifier | Required only when `AI_ENABLED=true` |
+| `AI_TIMEOUT_MS` | LLM HTTP connect/request timeout | Default `10000` ms |
+| `AI_MAX_OUTPUT_TOKENS` | Max tokens requested from LLM | Default `250` |
+| `AI_MAX_QUESTION_LENGTH` | Max allowed customer question length | Default `500` chars |
+| `AI_RATE_LIMIT_PER_MINUTE` | Per-user support endpoint limit | Default `30` req/min |
+| `DELAY_RESTAURANT_PREP_MINUTES` | Threshold for `RESTAURANT_PREPARATION_DELAY` | Default `20` min |
+| `DELAY_DISPATCH_WAIT_MINUTES` | Threshold for `DISPATCH_DELAY` | Default `5` min |
+| `DELAY_TRAVEL_BUFFER_MINUTES` | Buffer over Haversine route time for `DELIVERY_TRAVEL_DELAY` | Default `10` min |
+| `DELAY_RIDER_STALE_SECONDS` | Heartbeat staleness threshold for delay analysis | Default `60` s |
 
 ---
 
@@ -399,6 +417,31 @@ async function streamOrderTracking(orderId, jwtToken, onEvent) {
 }
 ```
 
+### AI Support Agent & Delay Classification (Phase 7)
+
+#### Ask Grounded Support Question (`POST /api/support/ask`)
+```bash
+curl -X POST http://localhost:8080/api/support/ask \
+  -H "Authorization: Bearer <CUSTOMER_JWT>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "order_id": "<ORDER_UUID>",
+    "question": "Where is my order?"
+  }'
+```
+
+- **Supported Intents & Selective Tools:** `ORDER_STATUS` (`order_lookup`, plus `dispatch_history` when asking about rider assignment), `ORDER_LOCATION` (`order_lookup`, `rider_location`, `eta_calculation`), `ETA_QUERY` (`order_lookup`, `rider_location` if assigned, `eta_calculation`), `DELAY_REASON` (all 5 tools + `delay_analysis`), `UNKNOWN` (`order_lookup` only).
+- **Grounding & Fallback:** Uses `OpenAiCompatibleLlmClient` only when `AI_ENABLED=true`, `AI_API_KEY`, and `AI_MODEL` are configured and no prompt injection is suspected. `SupportGroundingGuard` rejects hallucinated statuses, fabricated ETAs, fake rider assignments, or leaked secrets, falling back transparently to `DeterministicSupportResponseGenerator` (`response_source: "DETERMINISTIC_FALLBACK"`).
+- **Security:** Read-only; enforces ownership before tool execution (`401`/`403`/`404`); ignores order IDs inside question text; sanitizes control chars & adversarial prompts; rate-limits at `30/min` (`429`).
+
+#### Admin Operations Delay Analysis (`GET /api/admin/orders/{id}/delay-analysis`)
+```bash
+curl http://localhost:8080/api/admin/orders/<ORDER_UUID>/delay-analysis \
+  -H "Authorization: Bearer <ADMIN_JWT>"
+```
+
+- **ADMIN only.** Deterministically evaluates `RESTAURANT_PREPARATION_DELAY`, `DISPATCH_DELAY`, `RIDER_UNAVAILABLE`, `RIDER_ACCEPTANCE_DELAY`, `RIDER_LOCATION_STALE`, `DELIVERY_TRAVEL_DELAY`, or `UNKNOWN`, returning `confidence` (`HIGH`, `MEDIUM`, `LOW`, `UNKNOWN`), supporting `evidence`, and explicit `limitations`.
+
 ---
 
 ## Running Tests
@@ -423,4 +466,5 @@ Full suite (unit tests + Testcontainers PostgreSQL integration tests):
 - **Phase 4 (Complete):** `V4__rider_management_extensions.sql`, `POST /api/riders/{id}/location`, `PATCH /api/riders/me/availability`, Redis 7 GEO/ZSET/HASH Lua integration, `RiderLocationQueryService` (`GEOSEARCH`), `RiderDispatchEligibilityService`, clock-driven 60s background offline monitor, `503` Redis outage handling, and PostgreSQL+Redis Testcontainers suites.
 - **Phase 5 (Complete):** Asynchronous outbox dispatch engine (`V5__dispatch_engine.sql`), `@TransactionalEventListener(AFTER_COMMIT)` fast wakeup + `FOR UPDATE SKIP LOCKED` recovery poller, nearest-rider Redis GEO cascade, 30s offer timeout expiration, `GET /api/riders/{id}/offers`, `POST /api/riders/{id}/offers/{offerId}/accept`, `POST /api/riders/{id}/offers/{offerId}/reject`, atomic PostgreSQL locking & capacity enforcement, `READY -> PICKED_UP -> DELIVERED` rider transitions with idempotent capacity release, Micrometer metrics, and 7-scenario PostgreSQL Testcontainers concurrency verification.
 - **Phase 6 (Complete):** Real-time `SseEmitter` order tracking (`GET /api/orders/{id}/track`), strict pre-stream authorization & cross-customer isolation, after-commit event propagation (`order_status`, `rider_assigned`, `rider_location`, `eta_update`, `order_delivered`, `order_cancelled`, `heartbeat`), explainable stage-aware Haversine `EtaCalculationService`, `Last-Event-ID` snapshot recovery, bounded SSE subscriber lifecycle + graceful `ContextClosedEvent` shutdown, and `OrderTrackingSseFoundationIT` / `OrderTrackingLifecycleAndReconnectIT` / `OrderTrackingEventIsolationIT` Testcontainers verification.
-- **Planned (Phases 7–8):** AI customer support assistant, multi-instance Redis Pub/Sub SSE broadcast fan-out, Kafka event streaming integration, and trusted menu catalogue pricing.
+- **Phase 7 (Complete):** Read-only grounded AI support assistant (`POST /api/support/ask`) backed by 5 service-level tools, deterministic intent routing, prompt-injection sanitization & `SupportGroundingGuard`, environment-driven `OpenAiCompatibleLlmClient` with verified HTTP timeout/error fallback + `DeterministicSupportResponseGenerator`, deterministic `DelayAnalysisService` (`GET /api/admin/orders/{id}/delay-analysis`), per-user rate limiting, Micrometer `tomato.support.*` metrics, and PostgreSQL+Redis Testcontainers suites.
+- **Planned (Phase 8):** Final evaluation actor seeding/harness endpoints, production deployment hardening, multi-instance Redis Pub/Sub SSE broadcast fan-out, trusted menu catalogue pricing, and Kafka eventing.

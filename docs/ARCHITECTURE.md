@@ -4,7 +4,61 @@
 
 Tomato Live is architected as a **package-by-feature modular monolith** targeting 50,000 daily orders, 100+ concurrent riders, and 300 simultaneous dispatch requests in a single city.
 
-Domain modules (`user`, `customer`, `restaurant`, `rider`, `admin`, `order`, `payment`, `dispatch`, `tracking`) remain isolated behind explicit package boundaries and interfaces (`OrderPaymentEligibilityChecker` for payments; `OrderDispatchHook` between `order` and `dispatch`; `RiderLocationQueryService`, `RiderLocationStore`, and `RiderDispatchEligibilityService` between `dispatch` and `rider`; and Spring domain events + `TrackingRouter` / `TrackingEventPublisher` / `TrackingEtaCalculator` for Phase 6 live tracking).
+Domain modules (`user`, `customer`, `restaurant`, `rider`, `admin`, `order`, `payment`, `dispatch`, `tracking`, `support`) remain isolated behind explicit package boundaries and interfaces (`OrderPaymentEligibilityChecker` for payments; `OrderDispatchHook` between `order` and `dispatch`; `RiderLocationQueryService`, `RiderLocationStore`, and `RiderDispatchEligibilityService` between `dispatch` and `rider`; Spring domain events + `TrackingRouter` / `TrackingEventPublisher` / `TrackingEtaCalculator` for Phase 6 live tracking; and read-only service-backed tools via `OrderService`, `DispatchQueryService`, `RiderLocationQueryService`, and `TrackingEtaCalculator` for Phase 7 AI support).
+
+---
+
+## 1C. AI Support Agent & Delay Analysis Architecture (Phase 7)
+
+```text
+Customer
+   |
+   | POST /api/support/ask
+   v
+Support Controller
+   |
+   v
+Authentication + Order Ownership Check
+   |
+   v
+Intent Classifier
+   |
+   v
+Support Agent
+   |
+   +----> Order Lookup
+   |
+   +----> Order Timeline
+   |
+   +----> Rider Location
+   |
+   +----> ETA Service
+   |
+   +----> Dispatch History
+   |
+   v
+Grounded Context
+   |
+   v
+LLM / Deterministic Fallback
+   |
+   v
+Customer Response
+
+
+Admin
+   |
+   | GET /api/admin/orders/{id}/delay-analysis
+   v
+Delay Analysis Service
+   |
+   +----> Order Timeline
+   +----> Dispatch History
+   +----> Rider Location
+   |
+   v
+Evidence-based Delay Classification
+```
 
 ---
 
@@ -134,7 +188,7 @@ Nearby Search Excludes Offline Riders
 
 ---
 
-## 3. Component Diagram (Phases 1–6 Implemented)
+## 3. Component Diagram (Phases 1–7 Implemented)
 
 ```mermaid
 flowchart TB
@@ -445,5 +499,5 @@ stateDiagram-v2
 
 ## 7. Planned Future Modules (Not Yet Implemented)
 
-The following capabilities remain deferred to Phases 7–8:
-- **Phase 7–8:** AI customer support integration, multi-instance Redis Pub/Sub SSE broadcast fan-out, Kafka event streaming integration, and trusted restaurant menu catalogue pricing
+The following capabilities remain deferred to Phase 8 / future releases:
+- **Phase 8:** Evaluation seeding/actor harness endpoints, multi-instance Redis Pub/Sub SSE broadcast fan-out, Kafka event streaming integration, and trusted restaurant menu catalogue pricing

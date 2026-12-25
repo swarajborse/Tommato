@@ -23,6 +23,23 @@ public class SupportGroundingGuard {
             Pattern.CASE_INSENSITIVE
     );
 
+    private static final Pattern DELIVERED_CLAIM_PATTERN = Pattern.compile(
+            "\\b(has|have|was|is)\\s+(already\\s+)?(been\\s+)?delivered\\b|\\balready\\s+delivered\\b|\\border\\s+delivered\\b",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern CANCELLED_CLAIM_PATTERN = Pattern.compile(
+            "\\b(has|have|was|is)\\s+(already\\s+)?(been\\s+)?cancel+ed\\b|\\balready\\s+cancel+ed\\b",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern PICKED_UP_CLAIM_PATTERN = Pattern.compile(
+            "\\b(has|have|was)\\s+(already\\s+)?(been\\s+)?picked\\s+up\\b|\\bpicked\\s+up\\s+your\\s+order\\b",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern RIDER_ASSIGNED_CLAIM_PATTERN = Pattern.compile(
+            "\\b(rider|driver)\\s+is\\s+(currently\\s+)?(on\\s+(the|their|his|her)\\s+way|heading)\\b|\\bout\\s+for\\s+delivery\\b|\\b(rider|driver)\\s+has\\s+(already\\s+)?picked\\s+up\\b",
+            Pattern.CASE_INSENSITIVE
+    );
+
     public GroundingCheck validate(String candidateAnswer, SupportToolContext ctx) {
         if (candidateAnswer == null || candidateAnswer.isBlank()) {
             return GroundingCheck.rejected("Empty LLM response");
@@ -39,18 +56,17 @@ public class SupportGroundingGuard {
         OrderLookupResult order = ctx.orderLookup();
         if (order != null) {
             OrderStatus actual = order.status();
-            if (actual != OrderStatus.DELIVERED && containsClaim(lower, "has been delivered", "already delivered", "order is delivered")) {
+            if (actual != OrderStatus.DELIVERED && DELIVERED_CLAIM_PATTERN.matcher(trimmed).find()) {
                 return GroundingCheck.rejected("LLM contradicted actual status (claimed DELIVERED)");
             }
-            if (actual != OrderStatus.CANCELLED && containsClaim(lower, "has been cancelled", "has been canceled", "order is cancelled", "order is canceled")) {
+            if (actual != OrderStatus.CANCELLED && CANCELLED_CLAIM_PATTERN.matcher(trimmed).find()) {
                 return GroundingCheck.rejected("LLM contradicted actual status (claimed CANCELLED)");
             }
             if (actual != OrderStatus.PICKED_UP && actual != OrderStatus.DELIVERED
-                    && containsClaim(lower, "has been picked up", "picked up your order")) {
+                    && PICKED_UP_CLAIM_PATTERN.matcher(trimmed).find()) {
                 return GroundingCheck.rejected("LLM contradicted actual status (claimed PICKED_UP)");
             }
-            if (order.assignedRiderId() == null
-                    && containsClaim(lower, "rider is on the way", "driver is on the way", "rider has picked up", "rider is heading", "out for delivery")) {
+            if (order.assignedRiderId() == null && RIDER_ASSIGNED_CLAIM_PATTERN.matcher(trimmed).find()) {
                 return GroundingCheck.rejected("LLM fabricated rider assignment");
             }
         }
