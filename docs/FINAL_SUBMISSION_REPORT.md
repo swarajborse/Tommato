@@ -2,7 +2,7 @@
 
 **Report Date:** 2026-12-26  
 **Repository:** `https://github.com/swarajborse/Tommato` (`main`)  
-**Verdict:** **READY WITH MINOR LIMITATIONS** *(all 156 unit & Testcontainers ITs, clean `prod`-profile Docker Compose stack, live HTTP/SSE/AI verification, PostgreSQL `EXPLAIN ANALYZE`, and 100-rider/200-order simulator are VERIFIED; cloud deployment, external commercial LLM testing, and multi-instance SSE fan-out remain deferred)*
+**Verdict:** **READY WITH MINOR LIMITATIONS** *(Phase 11 exact 300-order / 100-rider / 300-customer / 2-minute load scenario completed in `80.56 s` with `300/300` delivered, `0` failed, `0` pending, `0.00%` HTTP error rate, and `0` PG invariant violations; all 156 Maven tests and `prod`-profile local Docker Compose are verified; public cloud deployment remains `NOT DEPLOYED`)*
 
 ---
 
@@ -67,15 +67,26 @@ See [docs/SECURITY_AUDIT.md](SECURITY_AUDIT.md). Verified static checks: zero co
 
 ## 8. Performance Measurements
 
-Actual measured results from [sim_report_20261226_110841.md](../reports/sim_report_20261226_110841.md) (`100` riders `capacity=2`, `10` restaurants, `200` customers, `200` orders, `5s` location updates, `16` concurrency, `seed=42`, `prod`-profile Docker Compose stack):
-- **Delivered:** `200 / 200` (`0` failed), `3.684` orders/s over `54.28 s`
-- **HTTP requests:** `7,435 / 0` failed (`0.00%` error rate); overall p50/p95/p99 = `82.02 / 527.62 / 749.14 ms`
-- **Location pings:** `1,500 / 0` failed (`27.633 /s`)
-- **Dispatch:** `READY` HTTP p50/p95/p99 = `328.73 / 743.21 / 823.32 ms`; `READY -> first offer` = `2102.0 / 3687.0 / 3924.03 ms`; `READY -> assignment` = `3015.0 / 32424.35 / 33047.47 ms` (p95/p99 reflects real 30s timeout cascades)
-- **PostgreSQL invariants:** `0` duplicate accepted/pending offers, `0` capacity violations, `0` unreleased delivered orders; `200` accepted, `19` rejected, `15` expired
-- **SSE spot-check:** `5` streams checked, `79` events received
+### Phase 11 — Exact Evaluator Load Test ([sim_report_20261226_112340.md](../reports/sim_report_20261226_112340.md))
+`100` riders (`capacity=2`), `10` restaurants, `300` customers, `300` orders, `2`-minute (`120 s`) window, `5s` GPS updates, `concurrency=16`, `reject_rate=0.10`, `timeout_rate=0.05`, `seed=42`, `prod`-profile Docker Compose stack (`http://localhost:18080`, namespace `p11`):
+- **Duration:** **`80.56 s`** (completed inside 120s window)
+- **Orders:** `created=300`, `delivered=300`, `failed=0`, `pending=0` (`3.724` orders/s)
+- **HTTP requests:** `11,259 / 0` failed (**`0.00%`** error rate); overall p50/p95/p99 = **`59.71 / 477.96 / 774.69 ms`**
+- **Location pings:** `2,200 / 0` failed (`27.308 /s`)
+- **Dispatch latencies:** `READY` HTTP p50/p95/p99 = **`263.36 / 551.99 / 776.29 ms`**; `READY -> first offer` p50/p95/p99 = **`2070.5 / 4172.0 / 4719.47 ms`** (`n=300`); `READY -> assignment` p50/p95/p99 = **`2789.0 / 32518.35 / 34035.37 ms`** (`n=300`, tail reflects real 30s timeout cascades)
+- **Offers (PostgreSQL exact counts for `p11`):** `364` total = `300` `ACCEPTED` + `26` `REJECTED` + `38` `EXPIRED` (`accept` saw `327` attempts: `300` `200 OK` + `27` `409` conflicts, with simulator tracking `11` vanished timeouts + `27` `409` offers subsequently expiring to `38` in PG)
+- **SSE spot-check:** `5` streams checked, `74` events received
+- **PostgreSQL invariants (verified):** `p11_duplicate_accepted_offers=0`, `p11_duplicate_pending_offers=0`, `global_capacity_violations=0`, `global_unreleased_delivered=0`, `global_duplicate_succeeded_payments=0`
+
+### Phase 10 — Prior 200-Order Run ([sim_report_20261226_110841.md](../reports/sim_report_20261226_110841.md))
+`200 / 200` delivered in `54.28 s` (`7,435 / 0` HTTP reqs, `0.00%` error rate, `1,500 / 0` GPS pings, `0` PG invariant violations).
 - **`EXPLAIN ANALYZE`:** All 6 hot queries used index plans (`0.056–0.179 ms`).
-- *Disclaimer:* Do not extrapolate a 200-order local run as proof of sustained 50,000 orders/day peak production throughput.
+- *Disclaimer:* Do not extrapolate single-instance local runs as proof of sustained 50,000 orders/day peak production throughput.
+
+### Phase 11 Audit & Walkthrough Reports
+- [API Contract Audit](API_CONTRACT_AUDIT.md) — all 11 required routes, headers, envelopes, and helper endpoints
+- [Webhook Replay Security Report](WEBHOOK_REPLAY_SECURITY.md) — `200 duplicate:true` retry semantics vs `401`/`409` rejections
+- [Dispatch Walkthrough Notes](DISPATCH_WALKTHROUGH.md) — 5 concise explanations with exact source-code line references
 
 ## 9. Deployment Status
 

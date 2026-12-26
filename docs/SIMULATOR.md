@@ -27,7 +27,7 @@ Standalone Python 3 (standard library only — zero external `pip` dependencies)
 - Python 3.10+.
 - Set `PAYMENT_WEBHOOK_SECRET` in your shell environment (never commit real secrets or pass tokens on the command line).
 
-## Example Run (100 Riders, 200 Orders)
+## Example Run (Exact Evaluator Scenario: 100 Riders, 300 Customers, 300 Orders, 120s Window)
 
 ### PowerShell (Windows)
 
@@ -37,12 +37,12 @@ python tools/simulator/simulate.py `
   --base-url http://localhost:8080 `
   --riders 100 `
   --restaurants 10 `
-  --customers 200 `
-  --orders 200 `
+  --customers 300 `
+  --orders 300 `
   --rider-capacity 2 `
   --location-interval 5 `
   --offer-poll-interval 1 `
-  --duration 180 `
+  --duration 120 `
   --concurrency 16 `
   --reject-rate 0.10 `
   --timeout-rate 0.05 `
@@ -58,11 +58,11 @@ python3 tools/simulator/simulate.py \
   --base-url http://localhost:8080 \
   --riders 100 \
   --restaurants 10 \
-  --customers 200 \
-  --orders 200 \
+  --customers 300 \
+  --orders 300 \
   --rider-capacity 2 \
   --location-interval 5 \
-  --duration 180 \
+  --duration 120 \
   --concurrency 16 \
   --seed 42
 ```
