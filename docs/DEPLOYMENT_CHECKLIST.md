@@ -1,8 +1,8 @@
 # Tomato Live — Deployment Readiness Checklist (`docs/DEPLOYMENT_CHECKLIST.md`)
 
-**Audit Date:** 2026-12-26 (`main`, Phase 12)  
-**Local Docker Compose (`prod` profile):** **VERIFIED**  
-**Public Cloud Deployment:** **NOT DEPLOYED** *(no cloud provider, credentials, or domain configured in this workspace)*
+**Audit Date:** 2026-12-26 (`main`)
+**Local Docker Compose (`prod` profile):** **VERIFIED**
+**Public Cloud Deployment (Railway `trial` / `$0`, no paid plan):** **DEPLOYED WITH LIMITATIONS** *(see Section 5)*
 
 ---
 
@@ -63,3 +63,36 @@ docker compose config --quiet
 docker compose up --build -d --wait
 curl -f http://localhost:8080/actuator/health
 ```
+
+---
+
+## 5. Active Railway Deployment (`trial` Plan — `$0.00` Invoiced)
+
+- **Project / Environment / Region:** `tomato-live` (`6a8eac35-4b73-4b18-9ebe-05a6bbb35f60`) / `production` / `ams`
+- **Workspace Plan:** `trial` (`$5.00` available credit, `$0.00` invoiced, no paid plan attached, `sleepApplication: true` on all services)
+- **Public URLs:**
+  - **Backend API:** `https://tomato-live-api-production-ca40bf90.up.railway.app`
+  - **Swagger UI:** `https://tomato-live-api-production-ca40bf90.up.railway.app/docs`
+  - **OpenAPI JSON:** `https://tomato-live-api-production-ca40bf90.up.railway.app/v3/api-docs` (`29` paths)
+  - **Health Check:** `https://tomato-live-api-production-ca40bf90.up.railway.app/actuator/health` (`200`, `{"status":"UP","groups":["liveness","readiness"]}`)
+- **Services (exact 3 services, `0.5 GB` RAM / `1 vCPU` cap each):**
+  1. `tomato-live-api` — GitHub `swarajborse/Tommato` (`main`, `Dockerfile`, commit `71a96c0` with `PORT` fallback, `watchPatterns: ["src/**", "pom.xml", "Dockerfile"]`)
+  2. `Postgres` — `ghcr.io/railwayapp-templates/postgres-ssl:18` (PostgreSQL `18.7`, private `postgres.railway.internal`, `500 MB` persistent volume at `/var/lib/postgresql/data`, zero public exposure)
+  3. `Redis` — `redis:7-alpine` (Redis `7.4.12`, private `redis.railway.internal`, `--requirepass`, `--save ""`, `--appendonly no`, `--maxmemory 128mb`, `--maxmemory-policy noeviction`, no extra volume, zero public exposure)
+- **Environment Variable Names (values stored strictly in Railway Variables; zero secrets committed):**
+  - App & JVM: `SPRING_PROFILES_ACTIVE=prod`, `JAVA_TOOL_OPTIONS` (`-Xmx256m -XX:MaxMetaspaceSize=128m -Xss256k -XX:+UseSerialGC -XX:ReservedCodeCacheSize=48m`), `SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE=5`, `SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE=1`, `SERVER_TOMCAT_THREADS_MAX=30`, `SERVER_TOMCAT_THREADS_MIN_SPARE=4`
+  - Postgres: `DATABASE_URL` (`jdbc:postgresql://${{Postgres.PGHOST}}:${{Postgres.PGPORT}}/${{Postgres.PGDATABASE}}`), `DATABASE_USERNAME` (`${{Postgres.PGUSER}}`), `DATABASE_PASSWORD` (`${{Postgres.PGPASSWORD}}`)
+  - Redis: `REDIS_HOST` (`${{Redis.REDISHOST}}`), `REDIS_PORT` (`${{Redis.REDISPORT}}`), `REDIS_PASSWORD` (`${{Redis.REDISPASSWORD}}`), `SPRING_DATA_REDIS_USERNAME` (`${{Redis.REDISUSER}}`)
+  - Security & Eval: `JWT_SECRET`, `JWT_EXPIRATION`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME`, `PAYMENT_WEBHOOK_SECRET`, `PAYMENT_WEBHOOK_TOLERANCE_SECONDS`, `EVAL_ENABLED=true`, `EVAL_MAX_RIDERS`, `EVAL_MAX_RESTAURANTS`, `EVAL_MAX_CUSTOMERS`, `AI_ENABLED=false`
+- **Measured Footprint (idle post-boot, Railway metrics):**
+  - `tomato-live-api`: `~365.8 MiB` (`383.6 MB`), `0.0089` vCPU
+  - `Postgres`: `~60.0 MiB` (`62.9 MB`), `0.0007` vCPU, `500 MB` volume
+  - `Redis`: `~15.1 MiB` (`15.9 MB`), `0.0014` vCPU
+  - **Combined:** `~440.9 MiB` RAM (`~0.462 GB` decimal), `~0.0109` vCPU → **`~$4.6–$4.9/mo`** projected if kept running 24/7 idle (close to the `$5.00` credit ceiling; active `1s`/`2s`/`10s` schedulers prevent idle sleep). Services hard-stop when credit expires; persistent Postgres data stays intact.
+- **Verified Smoke Test (`2026-12-26`, `ns=rwy0ec643`, no 300-order stress test run):**
+  - Flyway `V1`–`V5` applied in `0.269s` on PostgreSQL `18.7`; `Redis` auto-woke from `SLEEPING` to `SUCCESS`.
+  - Passed end-to-end over HTTPS: `eval/actors`, `orders` + `Idempotency-Key` replay, `GET /api/orders/{id}`, `payments/initiate` (`201`), `payments/webhook` (bad sig `401`, valid `200`, duplicate retry `200 duplicate:true`), `ACCEPTED` → `READY`, dispatch offer (`1,231 ms`), rider location update, offer accept, live SSE (`snapshot`, `rider_location`, `eta_update`), `PICKED_UP` → `DELIVERED`, and `support/ask` (`DETERMINISTIC_FALLBACK`).
+- **Railway Deployment Limitations:**
+  - Editing deploy settings/start command opts `Postgres` and `Redis` out of Railway template database support.
+  - Flyway `11.7.2` logs a compatibility warning for PostgreSQL `18.7` (latest tested is `17`), though all 5 migrations and Hibernate validation passed.
+  - `EVAL_ENABLED=true` is enabled for challenge evaluation — disable outside evaluation windows.

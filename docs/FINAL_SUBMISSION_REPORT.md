@@ -2,7 +2,7 @@
 
 **Report Date:** 2026-12-26  
 **Repository:** `https://github.com/swarajborse/Tommato` (`main`)  
-**Verdict:** **READY WITH MINOR LIMITATIONS** *(Phase 11 exact 300-order / 100-rider / 300-customer / 2-minute load scenario completed in `80.56 s` with `300/300` delivered, `0` failed, `0` pending, `0.00%` HTTP error rate, and `0` PG invariant violations; all 156 Maven tests and `prod`-profile local Docker Compose are verified; public cloud deployment remains `NOT DEPLOYED`)*
+**Verdict:** **READY WITH MINOR LIMITATIONS** *(Phase 11 exact 300-order / 100-rider / 300-customer / 2-minute load scenario completed in `80.56 s` with `300/300` delivered, `0` failed, `0` pending, `0.00%` HTTP error rate, and `0` PG invariant violations; all 156 Maven tests and `prod`-profile local Docker Compose are verified; deployed publicly on Railway `trial`/`$0` plan with smoke tests passed)*
 
 ---
 
@@ -93,17 +93,22 @@ See [docs/SECURITY_AUDIT.md](SECURITY_AUDIT.md). Verified static checks: zero co
 
 ## 9. Deployment Status
 
-**Local Docker Compose Verified (`prod` profile healthy, `0` leaked secrets); Cloud Deployment `NOT DEPLOYED`** (no cloud provider, credentials, or live URL configured).
+**Local Docker Compose Verified (`prod` profile healthy, `0` leaked secrets) & Deployed on Railway (`trial` / `$0` plan — `DEPLOYED WITH LIMITATIONS`):**
+- **Public Backend URL:** `https://tomato-live-api-production-ca40bf90.up.railway.app`
+- **API Docs:** `https://tomato-live-api-production-ca40bf90.up.railway.app/docs` (`/v3/api-docs` `29` paths)
+- **Health:** `https://tomato-live-api-production-ca40bf90.up.railway.app/actuator/health` (`200 UP`)
+- **Services:** `tomato-live-api` (`swarajborse/Tommato` `main` @ `71a96c0`), private `Postgres` (`18.7`, `500 MB` volume), private `Redis` (`7.4.12`, `--requirepass`, no extra volume); `0.5 GB` RAM / `1 vCPU` cap per service in `ams`.
+- **Verified Smoke Test:** `eval/actors`, idempotent order creation, payment init + HMAC webhook (`401` bad sig / `200` valid / `200 duplicate:true`), async dispatch (`1,231 ms` to first offer), Redis GEO ping, offer accept, live HTTPS SSE (`snapshot`, `rider_location`, `eta_update`), delivery, and grounded AI support fallback (`ns=rwy0ec643`). See [DEPLOYMENT_CHECKLIST.md](DEPLOYMENT_CHECKLIST.md).
 
 ## 10. Known Limitations
 
-1. **Not cloud-deployed** (only local Docker Compose verified).
+1. **Railway `trial`/`$0` plan budget ceiling:** Active `1s`/`2s`/`10s` schedulers prevent idle sleeping while running; measured idle usage (`~441 MiB` RAM + `~0.011` vCPU + `0.5 GB` volume) projects **`~$4.6–$4.9/mo`** (near the `$5.00` credit cap, after which Railway hard-stops services). Full 300-order stress test was run locally, not on Railway Free.
 2. `POST /api/payments/webhook` requires `POST /api/payments/initiate` first (`404` on missing payment record).
 3. All endpoints wrap responses in `ApiResponse<T>` (`data.*`) rather than flat top-level JSON.
 4. `InMemoryTrackingRouter` (SSE) and `SupportRateLimiter` are single-instance only (no Redis Pub/Sub fan-out yet).
 5. `OpenAiCompatibleLlmClient` tested only via embedded JDK `HttpServer` mock / deterministic fallback (no commercial LLM credentials configured).
 6. Provisional client-supplied `unit_price` (no trusted restaurant menu catalogue).
-7. Single active `PAYMENT_WEBHOOK_SECRET`, no explicit CORS allowlist, no auth/order rate limiting, no automated CVE scan tool installed, and fallback lock-order note `F-05`.
+7. Single active `PAYMENT_WEBHOOK_SECRET`, no explicit CORS allowlist, no auth/order rate limiting, no automated CVE scan tool installed, fallback lock-order note `F-05`, Flyway `11.7.2` warning on PostgreSQL `18.7`, custom settings opt DB services out of Railway template support, and `EVAL_ENABLED=true` active for evaluation.
 
 ## 11. Strict Estimated Score (Internal Engineering Estimate)
 
