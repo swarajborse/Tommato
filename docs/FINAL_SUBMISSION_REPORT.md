@@ -2,7 +2,7 @@
 
 **Report Date:** 2026-12-26  
 **Repository:** `https://github.com/swarajborse/Tommato` (`main`)  
-**Verdict:** **NOT READY FOR SUBMISSION** *(code & unit tests are clean, but Docker Desktop is stopped — fresh Testcontainers ITs, `docker build`, clean Compose startup, `EXPLAIN ANALYZE`, and live 100-rider/200-order simulator execution remain unverified)*
+**Verdict:** **READY WITH MINOR LIMITATIONS** *(all 156 unit & Testcontainers ITs, clean `prod`-profile Docker Compose stack, live HTTP/SSE/AI verification, PostgreSQL `EXPLAIN ANALYZE`, and 100-rider/200-order simulator are VERIFIED; cloud deployment, external commercial LLM testing, and multi-instance SSE fan-out remain deferred)*
 
 ---
 
@@ -44,12 +44,11 @@ Java 21 (`21.0.12.1`), Spring Boot `3.5.7`, Maven Wrapper `3.9.16`, PostgreSQL 1
 
 ## 5. Test Results (Verified Only)
 
-- **Unit tests (`.\mvnw.cmd -B test`, Phase 9 post-fix):** **`83 / 83` passed** (`0` failures, `0` errors, `0` skips, `11.653s`).
-- **Test compilation (`.\mvnw.cmd -B test-compile`):** All 63 test source files compiled cleanly.
-- **Python syntax & HMAC signer check:** `tools/simulator/simulate.py` and `tools/simulator/sign_webhook.py` passed `py_compile`, and `sign_webhook.sign_raw_body(...)` matched an independent `hmac.new(..., sha256)` digest in Phase 10.
-- **Docker Compose schema check:** `docker compose config --quiet` exited `0` in Phase 10 (with ephemeral shell env vars).
-- **Phase 10 test isolation fix:** Added scoped `@BeforeEach`/`@AfterEach` cleanup in `EvalActorsEnabledIT` so eval actors and orders cannot leak into sibling ITs sharing static Testcontainers instances.
-- **Integration / Concurrency / E2E tests (Testcontainers PostgreSQL 16 + Redis 7):** **BLOCKED in Phase 8/9/10** — Docker Desktop engine is stopped (`docker-desktop` WSL distro `Stopped`, `//./pipe/dockerDesktopLinuxEngine` unavailable). Historical Phase 7 run (`62/62` ITs) predates Phase 8 (`eval`), Phase 9 fixes, and Phase 10 test isolation fix. See [PHASE_10_VERIFICATION.md](PHASE_10_VERIFICATION.md).
+- **Clean Maven verify (`.\mvnw.cmd -B clean verify`, Phase 10):** **`BUILD SUCCESS` in `01:54 min`**
+  - **Unit tests (Surefire):** **`83 / 83` passed** (`0` failures, `0` errors, `0` skips)
+  - **Integration / Concurrency / E2E tests (Failsafe, PostgreSQL 16 + Redis 7 Testcontainers):** **`73 / 73` passed** (`0` failures, `0` errors, `0` skips), including `EvalActorsDisabledIT`, `EvalActorsEnabledIT`, `EndToEndWorkflowsIT` (Workflows A–E), `ExtendedConcurrencyAuditIT` (3 scenarios), `DispatchConcurrencyIT` (7 scenarios), `OpenApiAndSwaggerIT`, `SupportApiAndGroundingIT`, `AdminDelayAnalysisIT`, `OrderTracking*IT`, `Rider*IT`, `Payment*IT`, and Phase 1–2 regressions.
+- **Test-isolation fixes applied in Phase 10:** preserved `TEST_ADMIN_EMAIL` in `EndToEndWorkflowsIT` / `ExtendedConcurrencyAuditIT` cleanup, stabilized expired-lease assertion in `ExtendedConcurrencyAuditIT`, refreshed `futureTs` in `PaymentWebhookSecurityIT`, and disabled real-clock `RiderOfflineMonitor` in `src/test/resources/application-test.yml`.
+- **Live HTTP / SSE / AI verification (`http://localhost:18080`, `prod` profile):** All checks passed — `/actuator/health` `200 UP`, `/v3/api-docs` `29` paths, `/docs` Swagger UI, eval actor JWT auth, order idempotency/conflict/isolation, webhook HMAC/replay/tamper/conflict, `READY` HTTP `73.8 ms`, live 15-event SSE stream ending in `order_delivered`, and 4-intent AI support + prompt-injection fallback. See [PHASE_10_VERIFICATION.md](PHASE_10_VERIFICATION.md).
 
 ## 6. Concurrency Guarantees
 
@@ -68,42 +67,45 @@ See [docs/SECURITY_AUDIT.md](SECURITY_AUDIT.md). Verified static checks: zero co
 
 ## 8. Performance Measurements
 
-**No fresh Phase 8/9 benchmark or simulator report exists yet** because Docker Desktop is stopped (`reports/` is empty). Do **not** cite fabricated latency numbers or claim verified 50,000 orders/day peak throughput. Run `tools/simulator/simulate.py` once Docker Desktop is running to generate measured JSON + Markdown reports under `reports/`.
+Actual measured results from [sim_report_20261226_110841.md](../reports/sim_report_20261226_110841.md) (`100` riders `capacity=2`, `10` restaurants, `200` customers, `200` orders, `5s` location updates, `16` concurrency, `seed=42`, `prod`-profile Docker Compose stack):
+- **Delivered:** `200 / 200` (`0` failed), `3.684` orders/s over `54.28 s`
+- **HTTP requests:** `7,435 / 0` failed (`0.00%` error rate); overall p50/p95/p99 = `82.02 / 527.62 / 749.14 ms`
+- **Location pings:** `1,500 / 0` failed (`27.633 /s`)
+- **Dispatch:** `READY` HTTP p50/p95/p99 = `328.73 / 743.21 / 823.32 ms`; `READY -> first offer` = `2102.0 / 3687.0 / 3924.03 ms`; `READY -> assignment` = `3015.0 / 32424.35 / 33047.47 ms` (p95/p99 reflects real 30s timeout cascades)
+- **PostgreSQL invariants:** `0` duplicate accepted/pending offers, `0` capacity violations, `0` unreleased delivered orders; `200` accepted, `19` rejected, `15` expired
+- **SSE spot-check:** `5` streams checked, `79` events received
+- **`EXPLAIN ANALYZE`:** All 6 hot queries used index plans (`0.056–0.179 ms`).
+- *Disclaimer:* Do not extrapolate a 200-order local run as proof of sustained 50,000 orders/day peak production throughput.
 
 ## 9. Deployment Status
 
-**Unverified / Not Deployed.** No external cloud deployment target or URL is configured. Local `docker build` and `docker compose up --build -d` could not be executed while Docker Desktop is stopped. Note that `docker-compose.yml` defaults to `SPRING_PROFILES_ACTIVE=prod` and requires `POSTGRES_PASSWORD`, `JWT_SECRET`, `PAYMENT_WEBHOOK_SECRET`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD`.
+**Local Docker Compose Verified (`prod` profile healthy, `0` leaked secrets); Cloud Deployment `NOT DEPLOYED`** (no cloud provider, credentials, or live URL configured).
 
 ## 10. Known Limitations
 
-1. Docker Desktop stopped in this environment -> fresh ITs, Docker build/Compose, `EXPLAIN ANALYZE`, and live 100-rider/200-order simulator run are unverified.
+1. **Not cloud-deployed** (only local Docker Compose verified).
 2. `POST /api/payments/webhook` requires `POST /api/payments/initiate` first (`404` on missing payment record).
 3. All endpoints wrap responses in `ApiResponse<T>` (`data.*`) rather than flat top-level JSON.
 4. `InMemoryTrackingRouter` (SSE) and `SupportRateLimiter` are single-instance only (no Redis Pub/Sub fan-out yet).
 5. `OpenAiCompatibleLlmClient` tested only via embedded JDK `HttpServer` mock / deterministic fallback (no commercial LLM credentials configured).
 6. Provisional client-supplied `unit_price` (no trusted restaurant menu catalogue).
-7. Single active `PAYMENT_WEBHOOK_SECRET`, no explicit CORS allowlist, no auth/order rate limiting, no automated CVE scan tool.
+7. Single active `PAYMENT_WEBHOOK_SECRET`, no explicit CORS allowlist, no auth/order rate limiting, no automated CVE scan tool installed, and fallback lock-order note `F-05`.
 
 ## 11. Strict Estimated Score (Internal Engineering Estimate)
 
 | Evaluation Area | Max | Est. Score | Reason |
 |---|---:|---:|---|
-| API and authentication | 10 | **8** | Clean JWT/RBAC/eval; `-1` envelope difference (`data.*`), `-1` fresh IT pending Docker |
-| Order state machine & idempotency | 15 | **13** | Strong `V2`/locks/`BigDecimal`; `-1` provisional pricing, `-1` fresh IT pending Docker |
-| Rider location | 10 | **8** | Atomic Redis Lua + 60s clock monitor; `-2` fresh Redis IT & load pending Docker |
-| Concurrency-safe dispatch | 20 | **15** | Outbox + `SKIP LOCKED` + partial unique indexes; `-2` fallback lock order (`F-05`), `-3` fresh concurrency ITs & simulator pending Docker |
-| Real-time tracking | 15 | **12** | After-commit SSE + ETA + Phase 9 leak fix (`F-03`); `-1` single-instance broker, `-2` fresh E2E SSE run pending Docker |
-| Payment webhook | 10 | **8** | Constant-time HMAC + replay + idempotency; `-1` `initiate` precondition, `-1` fresh IT pending Docker |
-| AI support | 10 | **9** | 5 service tools + regex guard + injection block + Phase 9 rate-limit fix (`F-04`); `-1` external commercial LLM untested |
-| Engineering quality | 10 | **8** | Clean layers (`F-06` fixed), README/Compose fixed (`F-01`), zero secrets; `-1` no CVE scan, `-1` Docker/clean-start unverified |
-| **Core Total** | **100** | **81** | *(Estimate pending live Docker verification)* |
-| Bonus features | +30 | **+10** | Eval harness, Python simulator/signer, Micrometer, OpenAPI, delay analysis, webhook audit |
+| API and authentication | 10 | **9** | Live verified JWT/RBAC/eval; `-1` `ApiResponse<T>` envelope difference (`data.*`) |
+| Order state machine & idempotency | 15 | **14** | Full IT + live + `EXPLAIN` verified; `-1` provisional client-supplied pricing |
+| Rider location | 10 | **10** | Atomic Redis 7 Lua, `1,500/0` live GPS pings, clock-driven 60s offline monitor verified |
+| Concurrency-safe dispatch | 20 | **18** | `DispatchConcurrencyIT` (7) + `ExtendedConcurrencyAuditIT` (3) + `200/200` sim (`0` dupes/`0` cap violations); `-2` fallback candidate lock order (`F-05`) & single-instance scale |
+| Real-time tracking | 15 | **14** | Live 15-event SSE stream + simulator `5/5` + Phase 9 leak fix; `-1` single-instance `InMemoryTrackingRouter` |
+| Payment webhook | 10 | **9** | Live HMAC/replay/tamper/conflict/duplicate verified; `-1` requires `initiate` first (`404` on missing record) |
+| AI support | 10 | **9** | Live 4-intent + prompt-injection fallback + mock HTTP client verified; `-1` external commercial LLM untested |
+| Engineering quality | 10 | **9** | `156/156` green, clean layers, Docker `prod` healthy, `0` secrets; `-1` no automated CVE scan |
+| **Core Total** | **100** | **92** | *Internal engineering estimate based on verified local execution* |
+| Bonus features | +30 | **+15** | Eval harness (`POST /api/eval/actors`), Python simulator & measured report, Micrometer, OpenAPI `/docs`, delay analysis, webhook audit |
 
 ## 12. Final Readiness Assessment
 
-**NOT READY FOR SUBMISSION** solely until Docker Desktop is started and the following succeed cleanly:
-1. `.\mvnw.cmd -B clean verify` (full PostgreSQL 16 + Redis 7 Testcontainers suite including `EvalActors*IT`, `EndToEndWorkflowsIT`, `ExtendedConcurrencyAuditIT`)
-2. `docker build` & `docker compose up -d --wait` (clean env, `/actuator/health`, `/docs`, `/v3/api-docs`)
-3. `python tools/simulator/simulate.py` (100 riders, 200 orders -> committed real report under `reports/`)
-4. `EXPLAIN ANALYZE` on hot PostgreSQL queries
-5. Optional cloud deployment if the evaluator requires a live URL.
+**READY WITH MINOR LIMITATIONS** — ready for local/Docker external evaluation submission once reviewer notes the `POST /api/payments/initiate` precondition, `ApiResponse<T>` `data.*` envelope, and `EVAL_ENABLED=true`. Cloud deployment requires provisioning PostgreSQL 16, Redis 7, and container hosting externally if a public URL is requested.
