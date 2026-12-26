@@ -32,6 +32,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 public class InMemoryTrackingRouter implements TrackingRouter {
 
     private static final Logger log = LoggerFactory.getLogger(InMemoryTrackingRouter.class);
+    private static final int MAX_TRACKED_SEQUENCES = 20_000;
 
     private final ConcurrentHashMap<UUID, CopyOnWriteArraySet<ManagedSession>> orderSubscribers = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<UUID, AtomicLong> orderSequences = new ConcurrentHashMap<>();
@@ -88,6 +89,9 @@ public class InMemoryTrackingRouter implements TrackingRouter {
 
     @Override
     public long nextSequence(UUID orderId, long minimumFloor) {
+        if (orderSequences.size() > MAX_TRACKED_SEQUENCES && !orderSequences.containsKey(orderId)) {
+            orderSequences.keySet().removeIf(id -> !hasSubscribersForOrder(id));
+        }
         AtomicLong counter = orderSequences.computeIfAbsent(orderId, ignored -> new AtomicLong(0L));
         return counter.updateAndGet(current -> Math.max(current + 1L, minimumFloor + 1L));
     }
@@ -150,6 +154,7 @@ public class InMemoryTrackingRouter implements TrackingRouter {
             }
             completeSession(session);
         }
+        orderSequences.remove(orderId);
     }
 
     @Override
@@ -226,6 +231,10 @@ public class InMemoryTrackingRouter implements TrackingRouter {
             }
         }
         orderSubscribers.clear();
+    }
+
+    public int getTrackedSequenceCount() {
+        return orderSequences.size();
     }
 
     public static String formatEventId(UUID orderId, long sequence) {

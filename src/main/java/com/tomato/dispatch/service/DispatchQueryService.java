@@ -1,9 +1,12 @@
 package com.tomato.dispatch.service;
 
+import com.tomato.common.exception.ResourceNotFoundException;
+import com.tomato.dispatch.dto.AdminDispatchOrderResponse;
 import com.tomato.dispatch.entity.DispatchOffer;
 import com.tomato.dispatch.entity.DispatchWorkflow;
 import com.tomato.dispatch.enums.DispatchOfferStatus;
 import com.tomato.dispatch.enums.DispatchWorkflowStatus;
+import com.tomato.dispatch.repository.DispatchHistoryRepository;
 import com.tomato.dispatch.repository.DispatchOfferRepository;
 import com.tomato.dispatch.repository.DispatchWorkflowRepository;
 import java.time.Instant;
@@ -22,13 +25,59 @@ public class DispatchQueryService {
 
     private final DispatchWorkflowRepository workflowRepository;
     private final DispatchOfferRepository offerRepository;
+    private final DispatchHistoryRepository historyRepository;
 
     public DispatchQueryService(
             DispatchWorkflowRepository workflowRepository,
-            DispatchOfferRepository offerRepository
+            DispatchOfferRepository offerRepository,
+            DispatchHistoryRepository historyRepository
     ) {
         this.workflowRepository = workflowRepository;
         this.offerRepository = offerRepository;
+        this.historyRepository = historyRepository;
+    }
+
+    @Transactional(readOnly = true)
+    public AdminDispatchOrderResponse getAdminOrderDispatchState(UUID orderId) {
+        DispatchWorkflow workflow = workflowRepository.findByOrderId(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Dispatch workflow not found for order"));
+
+        var offers = offerRepository.findByOrderIdOrderByAttemptNumberAsc(orderId).stream()
+                .map(o -> new AdminDispatchOrderResponse.OfferSummary(
+                        o.getId(),
+                        o.getRider().getId(),
+                        o.getStatus(),
+                        o.getAttemptNumber(),
+                        o.getCreatedAt(),
+                        o.getExpiresAt(),
+                        o.getRespondedAt()
+                ))
+                .toList();
+
+        var history = historyRepository.findByOrderIdOrderByCreatedAtAscIdAsc(orderId).stream()
+                .map(h -> new AdminDispatchOrderResponse.HistoryEntry(
+                        h.getId(),
+                        h.getOfferId(),
+                        h.getRiderId(),
+                        h.getEventType(),
+                        h.getDetails(),
+                        h.getCreatedAt()
+                ))
+                .toList();
+
+        return new AdminDispatchOrderResponse(
+                workflow.getId(),
+                workflow.getOrder().getId(),
+                workflow.getOrder().getStatus(),
+                workflow.getStatus(),
+                workflow.getAssignedRider() != null ? workflow.getAssignedRider().getId() : null,
+                workflow.getCurrentAttempt(),
+                workflow.getMaxAttempts(),
+                workflow.getNextRetryAt(),
+                workflow.getLastFailureReason(),
+                offers,
+                history
+        );
     }
 
     @Transactional(readOnly = true)

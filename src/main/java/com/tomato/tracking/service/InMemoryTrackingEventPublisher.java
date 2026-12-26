@@ -19,9 +19,11 @@ import com.tomato.tracking.dto.TrackingEtaDto;
 import com.tomato.tracking.metrics.TrackingMetrics;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -31,10 +33,18 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class InMemoryTrackingEventPublisher implements TrackingEventPublisher {
 
     private static final Logger log = LoggerFactory.getLogger(InMemoryTrackingEventPublisher.class);
+    private static final int MAX_TRACKED_STATUS_ENTRIES = 10_000;
     private static final List<OrderStatus> ACTIVE_LOCATION_TRACKABLE_STATUSES =
             List.of(OrderStatus.READY, OrderStatus.PICKED_UP);
 
-    private final ConcurrentHashMap<UUID, OrderStatus> lastBroadcastStatus = new ConcurrentHashMap<>();
+    private final Map<UUID, OrderStatus> lastBroadcastStatus = Collections.synchronizedMap(
+            new LinkedHashMap<>(256, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<UUID, OrderStatus> eldest) {
+                    return size() > MAX_TRACKED_STATUS_ENTRIES;
+                }
+            }
+    );
 
     private final TrackingRouter trackingRouter;
     private final OrderRepository orderRepository;
@@ -72,9 +82,6 @@ public class InMemoryTrackingEventPublisher implements TrackingEventPublisher {
             return;
         }
         lastBroadcastStatus.put(orderId, event.newStatus());
-        if (lastBroadcastStatus.size() > 10000) {
-            lastBroadcastStatus.clear();
-        }
 
         if (!trackingRouter.hasSubscribersForOrder(orderId)) {
             return;

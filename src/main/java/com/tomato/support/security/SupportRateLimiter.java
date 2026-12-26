@@ -34,7 +34,15 @@ public class SupportRateLimiter {
         Instant cutoff = now.minusSeconds(WINDOW_SECONDS);
 
         if (requestWindows.size() > MAX_TRACKED_USERS) {
-            requestWindows.clear();
+            requestWindows.entrySet().removeIf(entry -> {
+                Deque<Instant> window = entry.getValue();
+                synchronized (window) {
+                    while (!window.isEmpty() && window.peekFirst().isBefore(cutoff)) {
+                        window.pollFirst();
+                    }
+                    return window.isEmpty();
+                }
+            });
         }
         Deque<Instant> timestamps = requestWindows.computeIfAbsent(userId, ignored -> new ArrayDeque<>());
         synchronized (timestamps) {

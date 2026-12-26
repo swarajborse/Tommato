@@ -34,7 +34,8 @@ public class PaymentWebhookController {
     @Operation(
             summary = "Process signed payment provider webhook",
             description = "Verifies X-Signature (t=<unix_seconds>,v1=<hex HMAC-SHA256 of '<t>.<rawBody>'>) "
-                    + "against raw request bytes before JSON parsing, enforces timestamp tolerance, and guarantees durable event idempotency."
+                    + "against raw request bytes before JSON parsing, enforces timestamp tolerance, and guarantees durable event idempotency. "
+                    + "Call POST /api/payments/initiate first so a PENDING payment record exists (missing payment records are rejected with HTTP 404)."
     )
     @ApiResponses({
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Webhook processed or duplicate acknowledged"),
