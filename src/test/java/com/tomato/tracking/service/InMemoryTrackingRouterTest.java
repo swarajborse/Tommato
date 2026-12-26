@@ -58,4 +58,27 @@ class InMemoryTrackingRouterTest {
         assertThat(router.hasAnySubscribers()).isFalse();
         assertThat(metrics.getActiveConnectionsCount()).isZero();
     }
+
+    @Test
+    void shouldEvictSequenceEntryOnTerminalBroadcast() {
+        TrackingProperties props = new TrackingProperties(
+                new TrackingProperties.SseProperties(60000L, 15000L, 2, 3),
+                new TrackingProperties.EtaProperties(25.0, 3, 5.0),
+                true
+        );
+        InMemoryTrackingRouter router = new InMemoryTrackingRouter(props, new TrackingMetrics(new SimpleMeterRegistry()));
+        UUID orderId = UUID.randomUUID();
+        router.openSubscription(orderId, 0L, 60000L);
+        long seq1 = router.nextSequence(orderId, 0L);
+        long seq2 = router.nextSequence(orderId, seq1);
+        assertThat(router.getTrackedSequenceCount()).isEqualTo(1);
+
+        router.broadcastToOrderWithTerminalCompletion(
+                orderId, "order_status", orderId + ":" + seq1, seq1, Map.of("status", "DELIVERED"),
+                "order_delivered", orderId + ":" + seq2, seq2, Map.of("status", "DELIVERED")
+        );
+
+        assertThat(router.getTrackedSequenceCount()).isZero();
+        assertThat(router.getOrderSubscriberCount(orderId)).isZero();
+    }
 }

@@ -26,4 +26,37 @@ class SupportRateLimiterTest {
         assertThatCode(() -> limiter.checkAllowed(userId)).doesNotThrowAnyException();
         assertThatThrownBy(() -> limiter.checkAllowed(userId)).isInstanceOf(TooManyRequestsException.class);
     }
+
+    @Test
+    void shouldAllowRequestsAgainAfterWindowExpiresWithoutClearingActiveUsers() {
+        SupportAiProperties props = new SupportAiProperties(
+                false, "", "https://api.openai.com/v1", "", "", 10000L, 250, 500, 1,
+                new SupportAiProperties.DelayThresholds(20, 5, 10, 60)
+        );
+        java.util.concurrent.atomic.AtomicReference<Instant> now =
+                new java.util.concurrent.atomic.AtomicReference<>(Instant.parse("2026-12-26T10:00:00Z"));
+        Clock mutableClock = new Clock() {
+            @Override
+            public java.time.ZoneId getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                return now.get();
+            }
+        };
+        SupportRateLimiter limiter = new SupportRateLimiter(props, mutableClock);
+        UUID userA = UUID.randomUUID();
+        assertThatCode(() -> limiter.checkAllowed(userA)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> limiter.checkAllowed(userA)).isInstanceOf(TooManyRequestsException.class);
+
+        now.set(now.get().plusSeconds(61));
+        assertThatCode(() -> limiter.checkAllowed(userA)).doesNotThrowAnyException();
+    }
 }
