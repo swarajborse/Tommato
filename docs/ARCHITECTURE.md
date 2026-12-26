@@ -4,7 +4,46 @@
 
 Tomato Live is architected as a **package-by-feature modular monolith** targeting 50,000 daily orders, 100+ concurrent riders, and 300 simultaneous dispatch requests in a single city.
 
-Domain modules (`user`, `customer`, `restaurant`, `rider`, `admin`, `order`, `payment`, `dispatch`, `tracking`, `support`) remain isolated behind explicit package boundaries and interfaces (`OrderPaymentEligibilityChecker` for payments; `OrderDispatchHook` between `order` and `dispatch`; `RiderLocationQueryService`, `RiderLocationStore`, and `RiderDispatchEligibilityService` between `dispatch` and `rider`; Spring domain events + `TrackingRouter` / `TrackingEventPublisher` / `TrackingEtaCalculator` for Phase 6 live tracking; and read-only service-backed tools via `OrderService`, `DispatchQueryService`, `RiderLocationQueryService`, and `TrackingEtaCalculator` for Phase 7 AI support).
+Domain modules (`user`, `customer`, `restaurant`, `rider`, `admin`, `order`, `payment`, `dispatch`, `tracking`, `support`, `eval`) remain isolated behind explicit package boundaries and interfaces (`OrderPaymentEligibilityChecker` for payments; `OrderDispatchHook` between `order` and `dispatch`; `RiderLocationQueryService`, `RiderLocationStore`, and `RiderDispatchEligibilityService` between `dispatch` and `rider`; Spring domain events + `TrackingRouter` / `TrackingEventPublisher` / `TrackingEtaCalculator` for Phase 6 live tracking; read-only service-backed tools via `OrderService`, `DispatchQueryService`, `RiderLocationQueryService`, and `TrackingEtaCalculator` for Phase 7 AI support; and feature-flagged `EvalController` / `EvalActorService` in `eval` for Phase 8 bootstrap).
+
+### Final Logical Flow
+
+```text
+                    Customer / Restaurant / Rider
+                                |
+                                v
+                         Spring Boot API
+                                |
+              +-----------------+-----------------+
+              |                 |                 |
+              v                 v                 v
+          Order Module      Rider Module      Support Module
+              |                 |                 |
+              v                 v                 v
+          PostgreSQL        Redis GEO          AI Tools
+              |                 |
+              v                 v
+        Transactional       Location
+           Outbox           Ingestion
+              |
+              v
+       Async Dispatch Worker
+              |
+              v
+        Rider Offers
+              |
+              v
+      Atomic Assignment
+              |
+              v
+       Tracking Events
+              |
+              v
+           SSE
+              |
+              v
+           Customer
+```
 
 ---
 
@@ -497,7 +536,13 @@ stateDiagram-v2
 
 ---
 
-## 7. Planned Future Modules (Not Yet Implemented)
+## 7. Known Limitations & Deferred Future Work
 
-The following capabilities remain deferred to Phase 8 / future releases:
-- **Phase 8:** Evaluation seeding/actor harness endpoints, multi-instance Redis Pub/Sub SSE broadcast fan-out, Kafka event streaming integration, and trusted restaurant menu catalogue pricing
+The following capabilities remain deferred outside the current single-instance modular monolith:
+- Multi-instance Redis Pub/Sub SSE broadcast fan-out (current `InMemoryTrackingRouter` is single-instance with bounded sequence/status caches)
+- Redis-backed distributed rate limiting and gateway/WAF rate limits on auth/order/webhook/eval routes
+- Trusted restaurant menu catalogue pricing validation (Phase 2 uses provisional client-supplied `unit_price`)
+- Zero-downtime dual-secret HMAC webhook rotation
+- Explicit CORS allowlist (currently safe same-origin default)
+- External commercial LLM provider live verification (implemented via `OpenAiCompatibleLlmClient`, tested against local embedded JDK `HttpServer` / deterministic fallback)
+- Live cloud deployment and automated CVE scanning (Trivy / OWASP Dependency-Check in CI)

@@ -8,7 +8,15 @@ Tomato Live is a high-reliability food delivery backend built to scale to **50,0
 - **Phase 4** added **Rider Management, Redis GEO, Location Ingestion & Offline Detection**: additive `V4__rider_management_extensions.sql`, `POST /api/riders/{id}/location`, `PATCH /api/riders/me/availability`, atomic Redis 7 Lua scripts across `tomato:riders:geo`, `tomato:riders:last_seen`, and `tomato:riders:availability`, background 60s offline detection, `RiderLocationQueryService` (`GEOSEARCH`), and `RiderDispatchEligibilityService`.
 - **Phase 5** added **Asynchronous Dispatch Engine, Rider Offers & Concurrency Safety**: transactional outbox (`V5__dispatch_engine.sql`), `@TransactionalEventListener(AFTER_COMMIT)` `@Async` dispatch worker + `FOR UPDATE SKIP LOCKED` recovery poller, Redis GEO nearest-rider candidate discovery, 30s configurable rider offers (`GET /api/riders/{id}/offers`, `POST /api/riders/{id}/offers/{offerId}/accept`, `POST /api/riders/{id}/offers/{offerId}/reject`), strict PostgreSQL lock ordering (`orders -> dispatch_workflows -> dispatch_offers -> riders`) with partial unique indexes, offer expiration cascade, assigned-rider `PICKED_UP -> DELIVERED` capacity release, and Micrometer `tomato.dispatch.*` observability metrics.
 - **Phase 6** added **Real-Time Order Tracking, SSE & ETA Calculation**: `GET /api/orders/{id}/track` (`text/event-stream`), committed initial snapshot recovery with `Last-Event-ID` monotonic sequence ordering, after-commit domain event streaming (`order_status`, `rider_assigned`, `rider_location`, `eta_update`, `order_delivered`, `order_cancelled`, `heartbeat`), isolated per-order routing for multi-order riders, Haversine `EtaCalculationService` with stage-aware pre/post-pickup estimates, bounded SSE connection management, and Micrometer `tomato.tracking.*` metrics.
-- **Phase 7** adds **AI Support Agent, Backend Tool Calling & Delay Classification**: `POST /api/support/ask` (read-only grounded assistant orchestrated over 5 service-backed backend tools: `OrderLookup`, `OrderTimeline`, `RiderLocation`, `EtaTool`, `DispatchHistory`), `GET /api/admin/orders/{id}/delay-analysis` (deterministic evidence-based classification across 7 delay classes + confidence rules), environment-driven OpenAI-compatible HTTP client with strict grounding guard & deterministic fallback (`DETERMINISTIC_FALLBACK`), prompt-injection sanitization, per-user rate limiting (`429`), and Micrometer `tomato.support.*` metrics.
+- **Phase 7** added **AI Support Agent, Backend Tool Calling & Delay Classification**: `POST /api/support/ask` (read-only grounded assistant orchestrated over 5 service-backed backend tools: `OrderLookup`, `OrderTimeline`, `RiderLocation`, `EtaTool`, `DispatchHistory`), `GET /api/admin/orders/{id}/delay-analysis` (deterministic evidence-based classification across 7 delay classes + confidence rules), environment-driven OpenAI-compatible HTTP client with strict grounding guard & deterministic fallback (`DETERMINISTIC_FALLBACK`), prompt-injection sanitization, per-user rate limiting (`429`), and Micrometer `tomato.support.*` metrics.
+- **Phase 8** adds **Evaluation Actor Bootstrap & Load Simulator**: feature-flagged `POST /api/eval/actors` (`EVAL_ENABLED=false` default returning `404` before validation; repeatable persisted actors, real HS256 JWTs, and Redis GEO + heartbeat seeding when enabled), Python 3 stdlib HTTP load simulator (`tools/simulator/simulate.py`), cross-platform raw-body webhook signer (`tools/simulator/sign_webhook.py`), `docs/SECURITY_AUDIT.md`, `docs/SIMULATOR.md`, and end-to-end / extended concurrency ITs.
+- **Phase 9** adds **Independent Evaluator Audit & Hardening**: bounds SSE `orderSequences` / status dedup caches (`InMemoryTrackingRouter`, `InMemoryTrackingEventPublisher`), prevents coarse rate-limit wipes (`SupportRateLimiter`), removes repository coupling from `AdminDispatchController`, and documents clean-start evaluator contracts.
+
+> **Important Evaluator Contract Notes**
+> 1. **Uniform Response Envelope:** Every REST endpoint returns `{ "success": true, "data": { ... }, "timestamp": "..." }` (e.g. `data.id`, `data.status`, `data.total`, `data.offers[]`, `data.{riders,restaurants,customers}`).
+> 2. **Payment Webhook Precondition:** Per Phase 3 security rules ("missing payment records must never be considered successful"), call `POST /api/payments/initiate` **before** sending a signed `payment.succeeded` event to `POST /api/payments/webhook`; otherwise the webhook returns HTTP `404`.
+> 3. **Evaluation Actor Endpoint:** `POST /api/eval/actors` is disabled by default (`404`). Set `EVAL_ENABLED=true` explicitly when running automated evaluation or the load simulator.
+> 4. **Production Docker Compose Secrets:** `docker-compose.yml` defaults to `SPRING_PROFILES_ACTIVE=prod`, which **requires** `POSTGRES_PASSWORD`, `JWT_SECRET`, `PAYMENT_WEBHOOK_SECRET`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` (startup fails fast if any is blank or placeholder).
 
 ---
 
@@ -20,7 +28,7 @@ Tomato Live is a high-reliability food delivery backend built to scale to **50,0
 - **Spatial & Heartbeat Store:** Redis 7 + Lettuce (`GEOADD`, `GEOSEARCH`, `ZSET`, `HASH`, Lua)
 - **Security & Auth:** Spring Security + JJWT (`0.12.7`, HMAC-SHA256) + BCrypt
 - **API Documentation:** Springdoc OpenAPI (`2.8.13`, Swagger UI at `/docs`)
-- **Build & Testing:** Maven / Maven Wrapper, JUnit 5, Mockito, Testcontainers (PostgreSQL)
+- **Build & Testing:** Maven / Maven Wrapper, JUnit 5, Mockito, Testcontainers (PostgreSQL 16 + Redis 7)
 - **Containers:** Docker multi-stage build + Docker Compose
 
 ---
@@ -56,6 +64,7 @@ com.tomato
 │                 # SupportIntentClassifier, OrderLookupTool, OrderTimelineTool, RiderLocationTool, EtaTool,
 │                 # DispatchHistoryTool, DelayAnalysisService, OpenAiCompatibleLlmClient,
 │                 # DeterministicSupportResponseGenerator, SupportPromptSanitizer, SupportGroundingGuard, SupportRateLimiter
+├── eval/         # EvalController (POST /api/eval/actors), EvalActorService, EvalProperties, DTOs (feature-flagged)
 └── payment/      # Payment, PaymentWebhookEvent, PaymentWebhookAttempt, MockPaymentProvider, PaymentService,
                   # WebhookSignatureService, PaymentWebhookService, WebhookProcessingTxService,
                   # DatabaseOrderPaymentEligibilityChecker, PaymentController, PaymentWebhookController
@@ -128,6 +137,10 @@ Required environment variables:
 | `DELAY_DISPATCH_WAIT_MINUTES` | Threshold for `DISPATCH_DELAY` | Default `5` min |
 | `DELAY_TRAVEL_BUFFER_MINUTES` | Buffer over Haversine route time for `DELIVERY_TRAVEL_DELAY` | Default `10` min |
 | `DELAY_RIDER_STALE_SECONDS` | Heartbeat staleness threshold for delay analysis | Default `60` s |
+| `EVAL_ENABLED` | Enable `POST /api/eval/actors` evaluation bootstrap endpoint | Default `false` (`404` when disabled) |
+| `EVAL_MAX_RIDERS` | Max riders per `POST /api/eval/actors` call | Default `500` |
+| `EVAL_MAX_RESTAURANTS` | Max restaurants per `POST /api/eval/actors` call | Default `100` |
+| `EVAL_MAX_CUSTOMERS` | Max customers per `POST /api/eval/actors` call | Default `1000` |
 
 ---
 
@@ -157,9 +170,13 @@ Flyway automatically runs `V1__initial_schema.sql`, `V2__order_management.sql`, 
 
 ### 3. Run the Full Stack via Docker Compose
 
+Ensure `.env` (or shell environment) defines `POSTGRES_PASSWORD`, `JWT_SECRET` (>= 32 bytes), `PAYMENT_WEBHOOK_SECRET`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` (and `EVAL_ENABLED=true` if running evaluation/simulator):
+
 ```bash
 docker compose up --build -d
 ```
+
+For clean evaluation runs with the `local` profile (less strict admin defaults), set `SPRING_PROFILES_ACTIVE=local` in `.env`.
 
 ---
 
@@ -442,6 +459,36 @@ curl http://localhost:8080/api/admin/orders/<ORDER_UUID>/delay-analysis \
 
 - **ADMIN only.** Deterministically evaluates `RESTAURANT_PREPARATION_DELAY`, `DISPATCH_DELAY`, `RIDER_UNAVAILABLE`, `RIDER_ACCEPTANCE_DELAY`, `RIDER_LOCATION_STALE`, `DELIVERY_TRAVEL_DELAY`, or `UNKNOWN`, returning `confidence` (`HIGH`, `MEDIUM`, `LOW`, `UNKNOWN`), supporting `evidence`, and explicit `limitations`.
 
+### Evaluation Actors & HTTP Load Simulator (Phase 8)
+
+#### Bootstrap Evaluation Actors (`POST /api/eval/actors`, requires `EVAL_ENABLED=true`)
+```bash
+curl -X POST http://localhost:8080/api/eval/actors \
+  -H "Content-Type: application/json" \
+  -d '{
+    "riders": 100,
+    "restaurants": 10,
+    "customers": 200,
+    "near": { "lat": 19.8762, "lng": 75.3433 },
+    "rider_capacity": 2,
+    "namespace": "eval"
+  }'
+```
+
+- Returns HTTP `404` when `EVAL_ENABLED=false` (default), even for empty or invalid payloads.
+- Repeatably persists/reuses isolated `@eval.tomatolive.internal` users and role profiles, seeds rider coordinates and fresh heartbeats in Redis GEO, and returns real HS256 JWTs (`data.riders`, `data.restaurants`, `data.customers`) with zero password fields exposed.
+
+#### Run Standalone Load Simulator (`tools/simulator/simulate.py`)
+```bash
+PAYMENT_WEBHOOK_SECRET="<YOUR_WEBHOOK_SECRET>" \
+python3 tools/simulator/simulate.py \
+  --base-url http://localhost:8080 \
+  --riders 100 --restaurants 10 --customers 200 --orders 200 \
+  --rider-capacity 2 --location-interval 5 --concurrency 16 --seed 42
+```
+
+- Python 3 standard library only (zero `pip install` needed). See [docs/SIMULATOR.md](docs/SIMULATOR.md) and [tools/simulator/sign_webhook.py](tools/simulator/sign_webhook.py) for Windows/PowerShell commands and report metrics.
+
 ---
 
 ## Running Tests
@@ -467,4 +514,6 @@ Full suite (unit tests + Testcontainers PostgreSQL integration tests):
 - **Phase 5 (Complete):** Asynchronous outbox dispatch engine (`V5__dispatch_engine.sql`), `@TransactionalEventListener(AFTER_COMMIT)` fast wakeup + `FOR UPDATE SKIP LOCKED` recovery poller, nearest-rider Redis GEO cascade, 30s offer timeout expiration, `GET /api/riders/{id}/offers`, `POST /api/riders/{id}/offers/{offerId}/accept`, `POST /api/riders/{id}/offers/{offerId}/reject`, atomic PostgreSQL locking & capacity enforcement, `READY -> PICKED_UP -> DELIVERED` rider transitions with idempotent capacity release, Micrometer metrics, and 7-scenario PostgreSQL Testcontainers concurrency verification.
 - **Phase 6 (Complete):** Real-time `SseEmitter` order tracking (`GET /api/orders/{id}/track`), strict pre-stream authorization & cross-customer isolation, after-commit event propagation (`order_status`, `rider_assigned`, `rider_location`, `eta_update`, `order_delivered`, `order_cancelled`, `heartbeat`), explainable stage-aware Haversine `EtaCalculationService`, `Last-Event-ID` snapshot recovery, bounded SSE subscriber lifecycle + graceful `ContextClosedEvent` shutdown, and `OrderTrackingSseFoundationIT` / `OrderTrackingLifecycleAndReconnectIT` / `OrderTrackingEventIsolationIT` Testcontainers verification.
 - **Phase 7 (Complete):** Read-only grounded AI support assistant (`POST /api/support/ask`) backed by 5 service-level tools, deterministic intent routing, prompt-injection sanitization & `SupportGroundingGuard`, environment-driven `OpenAiCompatibleLlmClient` with verified HTTP timeout/error fallback + `DeterministicSupportResponseGenerator`, deterministic `DelayAnalysisService` (`GET /api/admin/orders/{id}/delay-analysis`), per-user rate limiting, Micrometer `tomato.support.*` metrics, and PostgreSQL+Redis Testcontainers suites.
-- **Planned (Phase 8):** Final evaluation actor seeding/harness endpoints, production deployment hardening, multi-instance Redis Pub/Sub SSE broadcast fan-out, trusted menu catalogue pricing, and Kafka eventing.
+- **Phase 8 (Implemented — Docker verification pending):** Feature-flagged `POST /api/eval/actors`, standalone Python 3 HTTP load simulator (`tools/simulator/simulate.py`), raw-body webhook signer (`tools/simulator/sign_webhook.py`), `docs/SECURITY_AUDIT.md`, `docs/SIMULATOR.md`, and end-to-end / extended concurrency ITs (`EndToEndWorkflowsIT`, `ExtendedConcurrencyAuditIT`).
+- **Phase 9 (Audit & hardening in progress):** Independent evaluator audit ([docs/PHASE_9_EVALUATOR_AUDIT.md](docs/PHASE_9_EVALUATOR_AUDIT.md)), fix plan ([docs/PHASE_9_FIX_PLAN.md](docs/PHASE_9_FIX_PLAN.md)), SSE sequence/dedup bounding, selective rate-limit pruning, controller-layer cleanup, and evaluator quickstart documentation.
+- **Deferred / Future:** Multi-instance Redis Pub/Sub SSE broadcast fan-out, Redis-backed rate limiting, trusted restaurant menu catalogue pricing, dual-secret webhook rotation, CORS allowlist, automated CVE scanning in CI, and live cloud deployment.
