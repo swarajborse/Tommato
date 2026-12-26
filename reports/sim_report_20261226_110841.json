@@ -1,0 +1,145 @@
+{
+  "generated_at": "2026-12-26T11:08:41.024381Z",
+  "started_at": "2026-12-26T11:07:46.728779Z",
+  "base_url": "http://localhost:18080",
+  "config": {
+    "riders": 100,
+    "restaurants": 10,
+    "customers": 200,
+    "orders": 200,
+    "rider_capacity": 2,
+    "concurrency": 16,
+    "location_interval_seconds": 5.0,
+    "offer_poll_interval_seconds": 1.0,
+    "duration_limit_seconds": 180,
+    "reject_rate": 0.1,
+    "timeout_rate": 0.05,
+    "sse_samples": 5,
+    "seed": 42,
+    "namespace": "sim"
+  },
+  "metrics": {
+    "duration_seconds": 54.28,
+    "orders_created": 200,
+    "orders_delivered": 200,
+    "orders_failed_or_incomplete": 0,
+    "orders_created_per_sec": 3.684,
+    "dispatch_latency_ready_http_ms": {
+      "p50": 328.73,
+      "p95": 743.21,
+      "p99": 823.32
+    },
+    "time_ready_to_first_offer_ms": {
+      "count": 200,
+      "p50": 2102.0,
+      "p95": 3687.0,
+      "p99": 3924.03
+    },
+    "time_ready_to_assignment_ms": {
+      "count": 200,
+      "p50": 3015.0,
+      "p95": 32424.35,
+      "p99": 33047.47
+    },
+    "offers_seen": 234,
+    "offers_accepted": 200,
+    "offers_rejected": 19,
+    "offers_expired": 5,
+    "offer_acceptance_rate": 0.8929,
+    "location_updates_sent": 1500,
+    "location_updates_failed": 0,
+    "location_updates_per_sec": 27.633,
+    "sse_streams_checked": 5,
+    "sse_events_received": 79,
+    "total_requests": 7435,
+    "failed_requests": 0,
+    "api_error_rate": 0.0,
+    "latency_ms": {
+      "p50": 82.02,
+      "p95": 527.62,
+      "p99": 749.14
+    },
+    "per_endpoint_latency": {
+      "GET /api/orders/{id}/track (open)": {
+        "count": 5,
+        "p50_ms": 424.54,
+        "p95_ms": 444.82,
+        "p99_ms": 445.82
+      },
+      "GET /api/riders/{id}/offers": {
+        "count": 4300,
+        "p50_ms": 43.65,
+        "p95_ms": 338.48,
+        "p99_ms": 518.72
+      },
+      "POST /api/eval/actors": {
+        "count": 1,
+        "p50_ms": 829.77,
+        "p95_ms": 829.77,
+        "p99_ms": 829.77
+      },
+      "POST /api/orders": {
+        "count": 200,
+        "p50_ms": 374.8,
+        "p95_ms": 726.14,
+        "p99_ms": 998.94
+      },
+      "POST /api/orders/{id}/status (ACCEPTED)": {
+        "count": 200,
+        "p50_ms": 262.64,
+        "p95_ms": 501.81,
+        "p99_ms": 586.33
+      },
+      "POST /api/orders/{id}/status (DELIVERED)": {
+        "count": 200,
+        "p50_ms": 261.66,
+        "p95_ms": 687.59,
+        "p99_ms": 857.6
+      },
+      "POST /api/orders/{id}/status (PICKED_UP)": {
+        "count": 200,
+        "p50_ms": 234.41,
+        "p95_ms": 553.3,
+        "p99_ms": 698.27
+      },
+      "POST /api/orders/{id}/status (READY)": {
+        "count": 200,
+        "p50_ms": 328.45,
+        "p95_ms": 742.99,
+        "p99_ms": 823.07
+      },
+      "POST /api/payments/initiate": {
+        "count": 200,
+        "p50_ms": 255.7,
+        "p95_ms": 538.67,
+        "p99_ms": 611.06
+      },
+      "POST /api/payments/webhook": {
+        "count": 200,
+        "p50_ms": 282.67,
+        "p95_ms": 603.33,
+        "p99_ms": 700.26
+      },
+      "POST /api/riders/{id}/location": {
+        "count": 1500,
+        "p50_ms": 145.4,
+        "p95_ms": 558.59,
+        "p99_ms": 702.04
+      },
+      "POST /api/riders/{id}/offers/{offerId}/accept": {
+        "count": 210,
+        "p50_ms": 519.53,
+        "p95_ms": 1017.51,
+        "p99_ms": 1155.06
+      },
+      "POST /api/riders/{id}/offers/{offerId}/reject": {
+        "count": 19,
+        "p50_ms": 311.53,
+        "p95_ms": 503.49,
+        "p99_ms": 734.93
+      }
+    },
+    "error_samples": []
+  },
+  "disclaimer": "Measured against a single-instance local run using the configured order count. Do not extrapolate these results as proof of sustained 50,000 orders/day peak production readiness."
+}
