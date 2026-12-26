@@ -161,8 +161,8 @@ class PaymentWebhookSecurityIT extends BasePostgresIT {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.error.code").value("INVALID_WEBHOOK_SIGNATURE"));
 
-        // Future timestamp outside tolerance (now + 301s) -> 401
-        long futureTs = now + 301L;
+        // Future timestamp outside tolerance (refresh now to avoid 1-second wall-clock boundary roll) -> 401
+        long futureTs = Instant.now().getEpochSecond() + 305L;
         mockMvc.perform(post("/api/payments/webhook")
                         .header("X-Signature", webhookSignatureService.computeHeaderValue(futureTs, rawBody))
                         .contentType(MediaType.APPLICATION_JSON)

@@ -130,7 +130,7 @@ class ExtendedConcurrencyAuditIT extends BasePostgresIT {
         customerRepository.deleteAll();
         restaurantRepository.deleteAll();
         riderRepository.deleteAll();
-        userRepository.deleteAll();
+        jdbcTemplate.update("DELETE FROM users WHERE LOWER(email) <> LOWER(?)", TEST_ADMIN_EMAIL);
     }
 
     @Test
@@ -185,9 +185,11 @@ class ExtendedConcurrencyAuditIT extends BasePostgresIT {
         String orderId = prepareReadyOrder(custToken, restId, restToken, "cpup-1", 220.00);
         UUID orderUuid = UUID.fromString(orderId);
         DispatchOutboxEvent outbox = outboxRepository.findByOrderIdOrderByCreatedAtAsc(orderUuid).get(0);
-        assertThat(dispatchWorkerService.processOutboxEvent(outbox.getId())).isTrue();
+        dispatchWorkerService.processOutboxEvent(outbox.getId());
+        var initialOffers = offerRepository.findByOrderIdOrderByAttemptNumberAsc(orderUuid);
+        assertThat(initialOffers).hasSize(1);
 
-        UUID offerId = offerRepository.findByOrderIdOrderByAttemptNumberAsc(orderUuid).get(0).getId();
+        UUID offerId = initialOffers.get(0).getId();
         assertThat(postJson("/api/riders/" + riderId + "/offers/" + offerId + "/accept", "{}", riderToken)
                 .getStatusCode()).isEqualTo(HttpStatus.OK);
 
@@ -238,20 +240,24 @@ class ExtendedConcurrencyAuditIT extends BasePostgresIT {
         UUID orderUuid = UUID.fromString(orderId);
         DispatchOutboxEvent outbox = outboxRepository.findByOrderIdOrderByCreatedAtAsc(orderUuid).get(0);
 
-        // Simulate a worker crashing mid-flight leaving an expired PROCESSING lease.
+        // Simulate a crashed worker leaving an expired PROCESSING lease with zero active offer.
+        jdbcTemplate.update("DELETE FROM dispatch_offers WHERE order_id = ?", orderUuid);
+        jdbcTemplate.update("UPDATE dispatch_workflows SET status = 'PENDING', current_attempt = 0 WHERE order_id = ?", orderUuid);
         jdbcTemplate.update(
-                "UPDATE dispatch_outbox_events SET status = 'PROCESSING', locked_until = ?, retry_count = 1 WHERE id = ?",
+                "UPDATE dispatch_outbox_events SET status = 'PROCESSING', locked_until = ?, retry_count = 1, processed_at = NULL WHERE id = ?",
                 Timestamp.from(Instant.now().minusSeconds(5)),
                 outbox.getId()
         );
 
-        assertThat(dispatchWorkerService.processOutboxEvent(outbox.getId())).isTrue();
-
-        DispatchOutboxEvent completed = outboxRepository.findById(outbox.getId()).orElseThrow();
-        assertThat(completed.getStatus()).isEqualTo(DispatchOutboxStatus.PROCESSED);
-        var offers = offerRepository.findByOrderIdOrderByAttemptNumberAsc(orderUuid);
-        assertThat(offers).hasSize(1);
-        assertThat(offers.get(0).getRider().getId().toString()).isEqualTo(riderId);
+        // Either this direct worker or a concurrently active cached scheduler reclaims the expired lease once.
+        dispatchWorkerService.processOutboxEvent(outbox.getId());
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(5)).untilAsserted(() -> {
+            DispatchOutboxEvent completed = outboxRepository.findById(outbox.getId()).orElseThrow();
+            assertThat(completed.getStatus()).isEqualTo(DispatchOutboxStatus.PROCESSED);
+            var offers = offerRepository.findByOrderIdOrderByAttemptNumberAsc(orderUuid);
+            assertThat(offers).hasSize(1);
+            assertThat(offers.get(0).getRider().getId().toString()).isEqualTo(riderId);
+        });
     }
 
     private JsonNode bootstrapActors(int riders, int restaurants, int customers, int capacity, String ns) throws Exception {

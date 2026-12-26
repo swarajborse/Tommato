@@ -139,7 +139,7 @@ class EndToEndWorkflowsIT extends BasePostgresIT {
         customerRepository.deleteAll();
         restaurantRepository.deleteAll();
         riderRepository.deleteAll();
-        userRepository.deleteAll();
+        jdbcTemplate.update("DELETE FROM users WHERE LOWER(email) <> LOWER(?)", TEST_ADMIN_EMAIL);
     }
 
     @Test

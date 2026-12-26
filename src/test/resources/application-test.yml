@@ -11,3 +11,9 @@ logging:
   level:
     com.tomato: INFO
     org.testcontainers: INFO
+
+tomato:
+  rider:
+    location:
+      # Prevent background real-clock sweeps in cached IT contexts from evicting controllable-clock test riders.
+      offline-monitor-enabled: false
