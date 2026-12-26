@@ -83,10 +83,13 @@ See [docs/SECURITY_AUDIT.md](SECURITY_AUDIT.md). Verified static checks: zero co
 - **`EXPLAIN ANALYZE`:** All 6 hot queries used index plans (`0.056–0.179 ms`).
 - *Disclaimer:* Do not extrapolate single-instance local runs as proof of sustained 50,000 orders/day peak production throughput.
 
-### Phase 11 Audit & Walkthrough Reports
-- [API Contract Audit](API_CONTRACT_AUDIT.md) — all 11 required routes, headers, envelopes, and helper endpoints
-- [Webhook Replay Security Report](WEBHOOK_REPLAY_SECURITY.md) — `200 duplicate:true` retry semantics vs `401`/`409` rejections
-- [Dispatch Walkthrough Notes](DISPATCH_WALKTHROUGH.md) — 5 concise explanations with exact source-code line references
+### Phase 11–12 Audit, Readiness & Walkthrough Docs
+- [Final API Compatibility Audit](FINAL_API_COMPATIBILITY.md) — `ApiResponse<T>` envelope & all 11 required routes
+- [Final Security Audit](FINAL_SECURITY_AUDIT.md) — controls, dependency inventory, scanner limitation
+- [Deployment Checklist](DEPLOYMENT_CHECKLIST.md) — infra sizing, env vars, pre-launch checklist
+- [Interview Preparation](INTERVIEW_PREPARATION.md) — 20 source-referenced technical Q&As
+- [5-Minute Demo Script](DEMO_SCRIPT.md) — exact live walkthrough commands
+- [API Contract Audit](API_CONTRACT_AUDIT.md) · [Webhook Replay Security](WEBHOOK_REPLAY_SECURITY.md) · [Dispatch Walkthrough](DISPATCH_WALKTHROUGH.md)
 
 ## 9. Deployment Status
 
