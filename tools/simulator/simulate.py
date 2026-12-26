@@ -66,6 +66,7 @@ class MetricsCollector:
         self.orders_created = 0
         self.orders_delivered = 0
         self.orders_failed = 0
+        self.orders_pending = 0
         self.dispatch_ready_to_first_offer_ms: list[float] = []
         self.dispatch_ready_to_assign_ms: list[float] = []
         self.dispatch_post_ready_ms: list[float] = []
@@ -123,7 +124,9 @@ class MetricsCollector:
                 "duration_seconds": round(duration_s, 2),
                 "orders_created": self.orders_created,
                 "orders_delivered": self.orders_delivered,
-                "orders_failed_or_incomplete": self.orders_failed,
+                "orders_failed": self.orders_failed,
+                "orders_pending": self.orders_pending,
+                "orders_failed_or_incomplete": self.orders_failed + self.orders_pending,
                 "orders_created_per_sec": round(self.orders_created / duration_s, 3),
                 "dispatch_latency_ready_http_ms": {
                     "p50": percentile(self.dispatch_post_ready_ms, 50),
@@ -654,9 +657,8 @@ class TomatoSimulator:
             t.join(timeout=2.0)
 
         with self.orders_lock:
-            incomplete = max(0, self.args.orders - (self.metrics.orders_delivered + self.metrics.orders_failed))
-            if incomplete > 0:
-                self.metrics.orders_failed += incomplete
+            pending = max(0, self.args.orders - (self.metrics.orders_delivered + self.metrics.orders_failed))
+            self.metrics.orders_pending = pending
 
         end_mono = time.monotonic()
         summary = self.metrics.snapshot(start_mono, end_mono)
@@ -712,7 +714,8 @@ def write_reports(report: dict[str, Any], report_dir: Path) -> tuple[Path, Path]
         f"| Simulation duration | `{m['duration_seconds']} s` |",
         f"| Orders created | `{m['orders_created']}` |",
         f"| Orders delivered | `{m['orders_delivered']}` |",
-        f"| Orders failed / incomplete | `{m['orders_failed_or_incomplete']}` |",
+        f"| Orders failed | `{m['orders_failed']}` |",
+        f"| Orders pending (at window end) | `{m['orders_pending']}` |",
         f"| Orders created / sec | `{m['orders_created_per_sec']}` |",
         f"| READY HTTP latency (p50 / p95 / p99) | `{m['dispatch_latency_ready_http_ms']['p50']} / {m['dispatch_latency_ready_http_ms']['p95']} / {m['dispatch_latency_ready_http_ms']['p99']} ms` |",
         f"| READY -> first offer (p50 / p95 / p99) | `{m['time_ready_to_first_offer_ms']['p50']} / {m['time_ready_to_first_offer_ms']['p95']} / {m['time_ready_to_first_offer_ms']['p99']} ms` (`n={m['time_ready_to_first_offer_ms']['count']}`) |",
@@ -746,12 +749,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--base-url", default=os.environ.get("TOMATO_BASE_URL", "http://localhost:8080"))
     parser.add_argument("--riders", type=int, default=100)
     parser.add_argument("--restaurants", type=int, default=10)
-    parser.add_argument("--customers", type=int, default=200)
-    parser.add_argument("--orders", type=int, default=200)
+    parser.add_argument("--customers", type=int, default=300)
+    parser.add_argument("--orders", type=int, default=300)
     parser.add_argument("--rider-capacity", type=int, default=2)
     parser.add_argument("--location-interval", type=float, default=5.0)
     parser.add_argument("--offer-poll-interval", type=float, default=1.0)
-    parser.add_argument("--duration", type=int, default=180)
+    parser.add_argument("--duration", type=int, default=120)
     parser.add_argument("--concurrency", type=int, default=16)
     parser.add_argument("--reject-rate", type=float, default=0.10)
     parser.add_argument("--timeout-rate", type=float, default=0.05)
@@ -774,7 +777,13 @@ def main() -> int:
     sim = TomatoSimulator(args, webhook_secret)
     report = sim.run()
     json_path, md_path = write_reports(report, Path(args.report_dir))
-    print(f"[sim] Done: delivered={report['metrics']['orders_delivered']}/{args.orders}, failed={report['metrics']['orders_failed_or_incomplete']}, error_rate={report['metrics']['api_error_rate'] * 100:.2f}%")
+    print(
+        f"[sim] Done: created={report['metrics']['orders_created']}, "
+        f"delivered={report['metrics']['orders_delivered']}/{args.orders}, "
+        f"failed={report['metrics']['orders_failed']}, "
+        f"pending={report['metrics']['orders_pending']}, "
+        f"error_rate={report['metrics']['api_error_rate'] * 100:.2f}%"
+    )
     print(f"[sim] Reports written: {json_path} and {md_path}")
     return 0
 
