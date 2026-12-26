@@ -2,6 +2,7 @@ package com.tomato.config;
 
 import com.tomato.admin.bootstrap.AdminBootstrapProperties;
 import com.tomato.dispatch.config.DispatchProperties;
+import com.tomato.eval.config.EvalProperties;
 import com.tomato.payment.security.PaymentWebhookProperties;
 import com.tomato.rider.config.RiderLocationProperties;
 import com.tomato.security.jwt.JwtProperties;
@@ -10,6 +11,8 @@ import com.tomato.tracking.config.TrackingProperties;
 import jakarta.annotation.PostConstruct;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Component;
@@ -18,6 +21,7 @@ import org.springframework.util.StringUtils;
 @Component
 public class StartupSecretsValidator {
 
+    private static final Logger log = LoggerFactory.getLogger(StartupSecretsValidator.class);
     private static final int MIN_JWT_SECRET_BYTES = 32;
 
     private final Environment environment;
@@ -28,6 +32,7 @@ public class StartupSecretsValidator {
     private final DispatchProperties dispatchProperties;
     private final TrackingProperties trackingProperties;
     private final SupportAiProperties supportAiProperties;
+    private final EvalProperties evalProperties;
 
     public StartupSecretsValidator(
             Environment environment,
@@ -37,7 +42,8 @@ public class StartupSecretsValidator {
             RiderLocationProperties riderLocationProperties,
             DispatchProperties dispatchProperties,
             TrackingProperties trackingProperties,
-            SupportAiProperties supportAiProperties
+            SupportAiProperties supportAiProperties,
+            EvalProperties evalProperties
     ) {
         this.environment = environment;
         this.jwtProperties = jwtProperties;
@@ -47,6 +53,7 @@ public class StartupSecretsValidator {
         this.dispatchProperties = dispatchProperties;
         this.trackingProperties = trackingProperties;
         this.supportAiProperties = supportAiProperties;
+        this.evalProperties = evalProperties;
     }
 
     @PostConstruct
@@ -69,6 +76,7 @@ public class StartupSecretsValidator {
         validateDispatchConfiguration();
         validateTrackingConfiguration();
         validateSupportAiConfiguration();
+        validateEvalConfiguration();
 
         if (environment.acceptsProfiles(Profiles.of("prod"))) {
             if (isPlaceholder(jwtSecret)) {
@@ -152,6 +160,18 @@ public class StartupSecretsValidator {
                 || thresholds.deliveryTravelBufferMinutes() < 0
                 || thresholds.riderStaleSeconds() <= 0) {
             throw new IllegalStateException("Delay analysis thresholds must be positive");
+        }
+    }
+
+    private void validateEvalConfiguration() {
+        if (evalProperties.maxRiders() <= 0
+                || evalProperties.maxRestaurants() <= 0
+                || evalProperties.maxCustomers() <= 0) {
+            throw new IllegalStateException("Evaluation actor max limits must be positive");
+        }
+        if (evalProperties.enabled()) {
+            log.warn("Evaluation endpoint POST /api/eval/actors is ENABLED (EVAL_ENABLED=true). "
+                    + "Disable it outside controlled challenge evaluation runs.");
         }
     }
 

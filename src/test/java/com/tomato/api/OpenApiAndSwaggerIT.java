@@ -44,6 +44,7 @@ class OpenApiAndSwaggerIT extends BasePostgresIT {
                 .andExpect(jsonPath("$.paths['/api/admin/dispatch/orders/{orderId}']").exists())
                 .andExpect(jsonPath("$.paths['/api/support/ask']").exists())
                 .andExpect(jsonPath("$.paths['/api/admin/orders/{id}/delay-analysis']").exists())
+                .andExpect(jsonPath("$.paths['/api/eval/actors']").exists())
                 .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.type").value("http"))
                 .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.scheme").value("bearer"));
 

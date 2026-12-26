@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.tomato.admin.bootstrap.AdminBootstrapProperties;
 import com.tomato.dispatch.config.DispatchProperties;
+import com.tomato.eval.config.EvalProperties;
 import com.tomato.payment.security.PaymentWebhookProperties;
 import com.tomato.rider.config.RiderLocationProperties;
 import com.tomato.security.jwt.JwtProperties;
@@ -26,6 +27,7 @@ class StartupSecretsValidatorTest {
     );
     private static final TrackingProperties VALID_TRACKING = TrackingProperties.defaults();
     private static final SupportAiProperties VALID_AI = SupportAiProperties.defaults();
+    private static final EvalProperties VALID_EVAL = EvalProperties.defaults();
 
     @Test
     void shouldFailWhenJwtSecretIsMissingOrTooShort() {
@@ -38,7 +40,8 @@ class StartupSecretsValidatorTest {
                 VALID_RIDER_LOC,
                 VALID_DISPATCH,
                 VALID_TRACKING,
-                VALID_AI
+                VALID_AI,
+                VALID_EVAL
         );
         StartupSecretsValidator shortValidator = new StartupSecretsValidator(
                 env,
@@ -48,7 +51,8 @@ class StartupSecretsValidatorTest {
                 VALID_RIDER_LOC,
                 VALID_DISPATCH,
                 VALID_TRACKING,
-                VALID_AI
+                VALID_AI,
+                VALID_EVAL
         );
 
         assertThatThrownBy(blankValidator::validateConfiguration).isInstanceOf(IllegalStateException.class);
@@ -66,7 +70,8 @@ class StartupSecretsValidatorTest {
                 VALID_RIDER_LOC,
                 VALID_DISPATCH,
                 VALID_TRACKING,
-                VALID_AI
+                VALID_AI,
+                VALID_EVAL
         );
         StartupSecretsValidator invalidTolerance = new StartupSecretsValidator(
                 env,
@@ -76,7 +81,8 @@ class StartupSecretsValidatorTest {
                 VALID_RIDER_LOC,
                 VALID_DISPATCH,
                 VALID_TRACKING,
-                VALID_AI
+                VALID_AI,
+                VALID_EVAL
         );
         StartupSecretsValidator invalidRadius = new StartupSecretsValidator(
                 env,
@@ -86,7 +92,8 @@ class StartupSecretsValidatorTest {
                 new RiderLocationProperties(60L, 60L, 0.0, 10000L, "geo", "seen", "avail"),
                 VALID_DISPATCH,
                 VALID_TRACKING,
-                VALID_AI
+                VALID_AI,
+                VALID_EVAL
         );
         StartupSecretsValidator invalidDispatchTimeout = new StartupSecretsValidator(
                 env,
@@ -96,7 +103,8 @@ class StartupSecretsValidatorTest {
                 VALID_RIDER_LOC,
                 new DispatchProperties(5.0, 0L, 10, 1000L, 2000L, 30L),
                 VALID_TRACKING,
-                VALID_AI
+                VALID_AI,
+                VALID_EVAL
         );
         StartupSecretsValidator invalidTrackingSpeed = new StartupSecretsValidator(
                 env,
@@ -110,7 +118,8 @@ class StartupSecretsValidatorTest {
                         new TrackingProperties.EtaProperties(0.0, 3, 5.0),
                         true
                 ),
-                VALID_AI
+                VALID_AI,
+                VALID_EVAL
         );
 
         assertThatThrownBy(blankWebhook::validateConfiguration).isInstanceOf(IllegalStateException.class);
@@ -135,7 +144,8 @@ class StartupSecretsValidatorTest {
                 VALID_RIDER_LOC,
                 VALID_DISPATCH,
                 VALID_TRACKING,
-                VALID_AI
+                VALID_AI,
+                VALID_EVAL
         );
         assertThatThrownBy(placeholderJwt::validateConfiguration).isInstanceOf(IllegalStateException.class);
 
@@ -147,7 +157,8 @@ class StartupSecretsValidatorTest {
                 VALID_RIDER_LOC,
                 VALID_DISPATCH,
                 VALID_TRACKING,
-                VALID_AI
+                VALID_AI,
+                VALID_EVAL
         );
         assertThatThrownBy(placeholderWebhook::validateConfiguration).isInstanceOf(IllegalStateException.class);
 
@@ -159,7 +170,8 @@ class StartupSecretsValidatorTest {
                 VALID_RIDER_LOC,
                 VALID_DISPATCH,
                 VALID_TRACKING,
-                VALID_AI
+                VALID_AI,
+                VALID_EVAL
         );
         assertThatThrownBy(missingAdmin::validateConfiguration).isInstanceOf(IllegalStateException.class);
 
@@ -174,7 +186,8 @@ class StartupSecretsValidatorTest {
                 VALID_RIDER_LOC,
                 VALID_DISPATCH,
                 VALID_TRACKING,
-                VALID_AI
+                VALID_AI,
+                VALID_EVAL
         );
         assertThatThrownBy(missingRedis::validateConfiguration).isInstanceOf(IllegalStateException.class);
     }
@@ -194,7 +207,8 @@ class StartupSecretsValidatorTest {
                 VALID_RIDER_LOC,
                 VALID_DISPATCH,
                 VALID_TRACKING,
-                VALID_AI
+                VALID_AI,
+                VALID_EVAL
         );
 
         assertThatCode(validator::validateConfiguration).doesNotThrowAnyException();

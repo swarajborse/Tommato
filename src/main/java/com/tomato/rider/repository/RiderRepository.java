@@ -18,6 +18,8 @@ public interface RiderRepository extends JpaRepository<Rider, UUID> {
 
     Optional<Rider> findByUserId(UUID userId);
 
+    List<Rider> findByUserIdIn(Collection<UUID> userIds);
+
     @Query("SELECT r FROM Rider r JOIN FETCH r.user WHERE r.id = :id")
     Optional<Rider> findWithUserById(@Param("id") UUID id);
 

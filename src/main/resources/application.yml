@@ -127,3 +127,8 @@ tomato:
       dispatch-wait-minutes: ${DELAY_DISPATCH_WAIT_MINUTES:5}
       delivery-travel-buffer-minutes: ${DELAY_TRAVEL_BUFFER_MINUTES:10}
       rider-stale-seconds: ${DELAY_RIDER_STALE_SECONDS:60}
+  eval:
+    enabled: ${EVAL_ENABLED:false}
+    max-riders: ${EVAL_MAX_RIDERS:500}
+    max-restaurants: ${EVAL_MAX_RESTAURANTS:100}
+    max-customers: ${EVAL_MAX_CUSTOMERS:1000}
