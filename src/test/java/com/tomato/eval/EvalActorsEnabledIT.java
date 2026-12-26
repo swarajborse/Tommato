@@ -8,13 +8,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tomato.rider.config.RiderLocationProperties;
 import com.tomato.rider.service.RiderLocationQueryService;
 import com.tomato.support.BasePostgresIT;
+import java.util.List;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -36,6 +42,30 @@ class EvalActorsEnabledIT extends BasePostgresIT {
 
     @Autowired
     private RiderLocationQueryService riderLocationQueryService;
+
+    @Autowired
+    private StringRedisTemplate redisTemplate;
+
+    @Autowired
+    private RiderLocationProperties locationProperties;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @BeforeEach
+    @AfterEach
+    void cleanupEvalActors() {
+        redisTemplate.delete(List.of(
+                locationProperties.geoKey(),
+                locationProperties.lastSeenKey(),
+                locationProperties.availabilityKey()
+        ));
+        jdbcTemplate.execute("DELETE FROM orders WHERE customer_id IN (SELECT c.id FROM customers c JOIN users u ON u.id = c.user_id WHERE u.email LIKE '%@eval.tomatolive.internal')");
+        jdbcTemplate.execute("DELETE FROM customers WHERE user_id IN (SELECT id FROM users WHERE email LIKE '%@eval.tomatolive.internal')");
+        jdbcTemplate.execute("DELETE FROM restaurants WHERE user_id IN (SELECT id FROM users WHERE email LIKE '%@eval.tomatolive.internal')");
+        jdbcTemplate.execute("DELETE FROM riders WHERE user_id IN (SELECT id FROM users WHERE email LIKE '%@eval.tomatolive.internal')");
+        jdbcTemplate.execute("DELETE FROM users WHERE email LIKE '%@eval.tomatolive.internal'");
+    }
 
     @Test
     void shouldPersistActorsSeedRedisGenerateRealJwtsAndStayRepeatable() throws Exception {

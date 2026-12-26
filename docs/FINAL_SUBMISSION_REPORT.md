@@ -46,8 +46,10 @@ Java 21 (`21.0.12.1`), Spring Boot `3.5.7`, Maven Wrapper `3.9.16`, PostgreSQL 1
 
 - **Unit tests (`.\mvnw.cmd -B test`, Phase 9 post-fix):** **`83 / 83` passed** (`0` failures, `0` errors, `0` skips, `11.653s`).
 - **Test compilation (`.\mvnw.cmd -B test-compile`):** All 63 test source files compiled cleanly.
-- **Python syntax check (`py_compile`):** `tools/simulator/simulate.py` and `tools/simulator/sign_webhook.py` passed.
-- **Integration / Concurrency / E2E tests (Testcontainers PostgreSQL 16 + Redis 7):** **NOT RE-RUN in Phase 8/9** — blocked because Docker Desktop is not running (`//./pipe/dockerDesktopLinuxEngine` unavailable). Historical Phase 7 run (`62/62` ITs) predates Phase 8 (`eval` module) and Phase 9 fixes. New ITs awaiting execution: `EvalActorsDisabledIT`, `EvalActorsEnabledIT`, `EndToEndWorkflowsIT` (Workflows A–E), `ExtendedConcurrencyAuditIT`.
+- **Python syntax & HMAC signer check:** `tools/simulator/simulate.py` and `tools/simulator/sign_webhook.py` passed `py_compile`, and `sign_webhook.sign_raw_body(...)` matched an independent `hmac.new(..., sha256)` digest in Phase 10.
+- **Docker Compose schema check:** `docker compose config --quiet` exited `0` in Phase 10 (with ephemeral shell env vars).
+- **Phase 10 test isolation fix:** Added scoped `@BeforeEach`/`@AfterEach` cleanup in `EvalActorsEnabledIT` so eval actors and orders cannot leak into sibling ITs sharing static Testcontainers instances.
+- **Integration / Concurrency / E2E tests (Testcontainers PostgreSQL 16 + Redis 7):** **BLOCKED in Phase 8/9/10** — Docker Desktop engine is stopped (`docker-desktop` WSL distro `Stopped`, `//./pipe/dockerDesktopLinuxEngine` unavailable). Historical Phase 7 run (`62/62` ITs) predates Phase 8 (`eval`), Phase 9 fixes, and Phase 10 test isolation fix. See [PHASE_10_VERIFICATION.md](PHASE_10_VERIFICATION.md).
 
 ## 6. Concurrency Guarantees
 
