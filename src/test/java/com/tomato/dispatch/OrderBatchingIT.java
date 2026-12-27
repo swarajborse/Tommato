@@ -261,6 +261,71 @@ class OrderBatchingIT extends BasePostgresIT {
         assertThat(pendingForRider).hasSize(1);
     }
 
+    @Test
+    void concurrentDeliveredTransitionsForTwoBatchedOrdersReleaseCapacityToZeroWithoutLostUpdate() throws Exception {
+        JsonNode actors = seedActors(1, 1, 2, 2);
+        String riderToken = actors.get("riders").get(0).get("token").asText();
+        UUID riderId = UUID.fromString(actors.get("riders").get(0).get("id").asText());
+        String restToken = actors.get("restaurants").get(0).get("token").asText();
+        UUID restId = UUID.fromString(actors.get("restaurants").get(0).get("id").asText());
+        String c1Token = actors.get("customers").get(0).get("token").asText();
+        String c2Token = actors.get("customers").get(1).get("token").asText();
+
+        jdbcTemplate.update("UPDATE restaurants SET latitude = ?, longitude = ? WHERE id = ?", 19.8762, 75.3433, restId);
+        pingRider(riderToken, riderId, 19.8762, 75.3433);
+
+        UUID order1 = createPaidReadyOrder(c1Token, restToken, restId, 19.8800, 75.3433);
+        assertThat(workerService.executeDispatchForOrder(order1, null)).isTrue();
+        acceptOnlyOffer(riderToken, riderId, order1);
+
+        UUID order2 = createPaidReadyOrder(c2Token, restToken, restId, 19.8820, 75.3433);
+        assertThat(workerService.executeDispatchForOrder(order2, null)).isTrue();
+        acceptOnlyOffer(riderToken, riderId, order2);
+
+        // Both orders picked up; rider assigned_order_count = 2
+        for (UUID oid : List.of(order1, order2)) {
+            mockMvc.perform(post("/api/orders/" + oid + "/status")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + riderToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"status\":\"PICKED_UP\"}"))
+                    .andExpect(status().isOk());
+        }
+        assertThat(riderRepository.findById(riderId).orElseThrow().getAssignedOrderCount()).isEqualTo(2);
+
+        // Concurrent DELIVERED transitions by the same rider must decrement 2 -> 1 -> 0 with zero lost update
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Future<Integer> f1 = pool.submit(() -> {
+                start.await();
+                return mockMvc.perform(post("/api/orders/" + order1 + "/status")
+                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + riderToken)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"status\":\"DELIVERED\"}"))
+                        .andReturn().getResponse().getStatus();
+            });
+            Future<Integer> f2 = pool.submit(() -> {
+                start.await();
+                return mockMvc.perform(post("/api/orders/" + order2 + "/status")
+                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + riderToken)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"status\":\"DELIVERED\"}"))
+                        .andReturn().getResponse().getStatus();
+            });
+            start.countDown();
+            assertThat(f1.get()).isEqualTo(200);
+            assertThat(f2.get()).isEqualTo(200);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        Rider afterBoth = riderRepository.findById(riderId).orElseThrow();
+        assertThat(afterBoth.getAssignedOrderCount()).isEqualTo(0);
+        assertThat(afterBoth.getAvailabilityStatus()).isEqualTo(RiderAvailabilityStatus.AVAILABLE);
+        assertThat(orderRepository.findById(order1).orElseThrow().isCapacityReleased()).isTrue();
+        assertThat(orderRepository.findById(order2).orElseThrow().isCapacityReleased()).isTrue();
+    }
+
     private JsonNode seedActors(int riders, int restaurants, int customers, int capacity) throws Exception {
         String body = """
                 {
@@ -341,6 +406,11 @@ class OrderBatchingIT extends BasePostgresIT {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"status\":\"READY\"}"))
                 .andExpect(status().isOk());
+        // Prevent background pollers from earlier cached IT contexts from claiming this deterministic test order.
+        jdbcTemplate.update(
+                "UPDATE dispatch_outbox_events SET status = 'PROCESSED', processed_at = NOW() WHERE order_id = ?",
+                orderId
+        );
         return orderId;
     }
 

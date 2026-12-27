@@ -8,6 +8,8 @@ import com.tomato.rider.entity.Rider;
 import com.tomato.rider.enums.RiderAvailabilityStatus;
 import com.tomato.rider.repository.RiderRepository;
 import com.tomato.rider.service.RiderLocationStore;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.UUID;
@@ -26,6 +28,7 @@ public class DefaultOrderDispatchHook implements OrderDispatchHook {
     private final RiderRepository riderRepository;
     private final RiderLocationStore riderLocationStore;
     private final RiderLocationProperties riderLocationProperties;
+    private final EntityManager entityManager;
     private final Clock clock;
 
     public DefaultOrderDispatchHook(
@@ -33,12 +36,14 @@ public class DefaultOrderDispatchHook implements OrderDispatchHook {
             RiderRepository riderRepository,
             RiderLocationStore riderLocationStore,
             RiderLocationProperties riderLocationProperties,
+            EntityManager entityManager,
             Clock clock
     ) {
         this.dispatchWorkflowService = dispatchWorkflowService;
         this.riderRepository = riderRepository;
         this.riderLocationStore = riderLocationStore;
         this.riderLocationProperties = riderLocationProperties;
+        this.entityManager = entityManager;
         this.clock = clock;
     }
 
@@ -68,6 +73,9 @@ public class DefaultOrderDispatchHook implements OrderDispatchHook {
         if (lockedRider == null) {
             return;
         }
+        // Re-read committed state under the held FOR UPDATE lock so an earlier unlocked lookup
+        // (e.g., OrderStatusService caller check) cannot cause a stale L1 cache lost update.
+        entityManager.refresh(lockedRider, LockModeType.PESSIMISTIC_WRITE);
         int current = lockedRider.getAssignedOrderCount() != null ? lockedRider.getAssignedOrderCount() : 0;
         if (current > 0) {
             lockedRider.setAssignedOrderCount(current - 1);

@@ -229,6 +229,11 @@ class DispatchSurgeAssignmentIT extends BasePostgresIT {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"status\":\"READY\"}"))
                 .andExpect(status().isOk());
+        // Prevent background pollers from earlier cached IT contexts (where surge=false) from claiming this test order.
+        jdbcTemplate.update(
+                "UPDATE dispatch_outbox_events SET status = 'PROCESSED', processed_at = NOW() WHERE order_id = ?",
+                orderId
+        );
         return orderId;
     }
 
