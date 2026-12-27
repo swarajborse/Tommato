@@ -293,6 +293,45 @@ Phase 11 dispatch latencies: `READY` HTTP p50/p95/p99 = `263.36 / 551.99 / 776.2
 
 ---
 
+## Feature Status
+
+| Feature Area | Status | Evidence |
+|---|---|---|
+| JWT Auth & RBAC (`CUSTOMER`/`RESTAURANT`/`RIDER`/`ADMIN`) | **DONE** | Unit + ITs + live Railway + Vercel cross-origin QA |
+| Orders, `BigDecimal` pricing & `Idempotency-Key` | **DONE** | Row-locked state machine, `201` replay / `409` mismatch verified |
+| Mock Payment & HMAC-SHA256 Webhook Replay Protection | **DONE** | Constant-time raw-body check, `±300s` window, `200 duplicate:true`, `409` conflict |
+| Redis GEO Rider Location & 60s Offline Detection | **DONE** | Atomic Lua `GEOADD`/`ZADD`/`HSET`, `503` on outage, `0` PG writes per steady ping |
+| Async Outbox Dispatch & Concurrency Safety | **DONE** | `FOR UPDATE SKIP LOCKED`, 30s timeout cascade, partial unique indexes, `0` dupes / `0` cap violations |
+| Real-Time SSE Tracking & Haversine ETA | **DONE** | Authenticated `fetch()` SSE cross-origin verified (`snapshot`, `rider_location`, `eta_update`) |
+| Grounded AI Support & Admin Delay Analysis | **DONE (Fallback)** | 5 read-only tools + regex grounding guard (`DETERMINISTIC_FALLBACK` when `AI_ENABLED=false`) |
+| Eval Harness (`POST /api/eval/actors`) & Python Simulator | **DONE** | `EVAL_ENABLED=true` on Railway; `300/300` local sim in `80.56 s` |
+| React 19 Frontend (4 Role Dashboards + Maps + Demo Mode) | **DONE** | Deployed on Vercel (`https://tomato-live-smoky-two.vercel.app`) |
+| Explicit CORS Allowlist (`CORS_ALLOWED_ORIGINS`) | **DONE** | Wildcard `*` rejected, evil origin `403`, Vercel origin verified |
+| Multi-instance SSE / Rate Limiting & Menu Catalogue Pricing | **DEFERRED** | Single-instance in-memory router; client `unit_price` snapshot |
+
+---
+
+## Test Logins & Safe Demo Access
+
+No default passwords, admin credentials, or real JWT tokens are hardcoded or committed anywhere in this repository.
+
+1. **Instant safe exploration (zero login required):** Open **`https://tomato-live-smoky-two.vercel.app/login`** and click any **Demo Mode** card (`Customer Demo`, `Restaurant Demo`, `Rider Demo`, `Admin Demo`) to explore all four role dashboards with clearly labeled mock data and live simulated map movement.
+2. **Live API self-service testing:** Use the **Create Account** tab (or `POST /api/auth/register`) to register fresh `CUSTOMER`, `RESTAURANT`, or `RIDER` accounts. Public registration intentionally forbids `ADMIN`.
+3. **Automated evaluator bootstrap:** While `EVAL_ENABLED=true` on Railway, call `POST /api/eval/actors` to create isolated persisted riders, restaurants, and customers with valid JWTs and fresh Redis GEO coordinates.
+
+---
+
+## AI Usage Log
+
+This repository was developed with AI coding-agent assistance (**Antigravity / Gemini**), guided by explicit phase specifications and independently verified via automated execution at each stage:
+
+- **Backend architecture & implementation (Phases 1–8):** Generated and refined Spring Boot modular monolith code, Flyway migrations `V1`–`V5`, Redis Lua scripts, transactional outbox dispatch, SSE tracking, grounded AI support tools, evaluation actor hook, Python simulator, and `CorsProperties` / `SecurityConfig` CORS allowlist.
+- **Verification & bug fixing (Phases 9–14):** AI executed and triaged real Maven unit + PostgreSQL 16/Redis 7 Testcontainers tests (`156/156` in Phase 12; `87/87` unit post-CORS), Docker Compose `prod` builds, local 200- and 300-order simulations, Railway HTTP/SSE audits (`46/46`), and Chrome QA across desktop/tablet/mobile.
+- **Frontend & deployment (Phases 13–15+):** Generated the React 19/TypeScript/Tailwind/Leaflet frontend (`frontend/`), fixed issues surfaced by QA (infinite GPS-sim effect loop, ETA parity, Leaflet popup DOM escaping for XSS, stale rider availability UI sync, enum alignment), deployed the backend on Railway and frontend on Vercel, and captured light-theme headless Chrome screenshots.
+- **Engineering boundaries:** No fabricated metrics, URLs, or CVE scan claims were accepted; unverified external items (e.g., commercial LLM keys, Trivy/OWASP CVE scan, 50k/day multi-replica production peak) are explicitly documented as limitations. All final architectural choices, account sign-ins, and secret management remained under the repository owner's control.
+
+---
+
 ## Known Limitations & Deployment Status
 
 - **Public Deployment (Vercel + Railway `trial` / `$0`, no paid plan):**

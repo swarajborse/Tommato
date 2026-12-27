@@ -543,6 +543,23 @@ The following capabilities remain deferred outside the current single-instance m
 - Redis-backed distributed rate limiting and gateway/WAF rate limits on auth/order/webhook/eval routes
 - Trusted restaurant menu catalogue pricing validation (Phase 2 uses provisional client-supplied `unit_price`)
 - Zero-downtime dual-secret HMAC webhook rotation
-- Explicit CORS allowlist (currently safe same-origin default)
 - External commercial LLM provider live verification (implemented via `OpenAiCompatibleLlmClient`, tested against local embedded JDK `HttpServer` / deterministic fallback)
-- Live cloud deployment and automated CVE scanning (Trivy / OWASP Dependency-Check in CI)
+- Automated CVE scanning (Trivy / OWASP Dependency-Check in CI)
+
+*(Completed since Phase 7: explicit env-driven CORS allowlist via `CORS_ALLOWED_ORIGINS` and public cloud deployment on Railway + Vercel.)*
+
+---
+
+## 8. Key Architectural Trade-offs
+
+| Decision | Chosen Option | Alternative Rejected | Rationale & Trade-off |
+|---|---|---|---|
+| System topology | Package-by-feature modular monolith | Microservices | Zero inter-service RPC latency, single ACID PostgreSQL transaction boundary for orders/outbox/offers, lower ops cost; requires discipline on package interfaces when splitting later. |
+| Spatial rider store | Redis 7 `GEO` + Lua (`ZSET` / `HASH`) | PostgreSQL / PostGIS writes per ping | Eliminates high-frequency DB write amplification (`5s` pings stay in memory with O(log N) expiry); trades durability of historical pings (rebuilt cleanly on live pings after Redis restart). |
+| Async dispatch queue | PostgreSQL transactional outbox + `FOR UPDATE SKIP LOCKED` | Kafka / RabbitMQ | Guarantees zero lost `READY` events without dual-write bugs or running a separate broker cluster; slightly higher DB polling overhead (`1s` interval), ideal up to city-scale MVP. |
+| Real-time updates | SSE (`SseEmitter` + authenticated `fetch()` stream) | WebSockets | One-way server→client tracking fits HTTP/2 proxies and auto-reconnect cleanly with simpler state; lacks bidirectional chat (handled via `POST /api/support/ask`). |
+| SSE fan-out | Bounded single-instance `InMemoryTrackingRouter` | Redis Pub/Sub broker | Simplifies single-replica evaluation deployment with zero extra subscriber complexity; must be swapped for Redis Pub/Sub before scaling horizontally past 1 API instance. |
+| Cross-origin security | Explicit `CORS_ALLOWED_ORIGINS` allowlist (no `*`) | Wildcard `*` CORS | Prevents untrusted sites from making cross-origin authenticated calls; requires listing each deployed frontend domain in Railway env vars. |
+| Frontend JWT storage | `sessionStorage` + Bearer header | `localStorage` or query-param JWT | Reduces cross-session token persistence and keeps JWTs out of URL/access logs; trade-off is re-login per new tab and XSS mitigation discipline (no raw HTML injection). |
+| API response format | Uniform `ApiResponse<T>` envelope | Flat per-endpoint root JSON | Consistent error/success handling across all 32 operations and frontend Axios interceptors; evaluators must read `data.*`. |
+| AI support runtime | Service-backed tools + regex grounding + `DETERMINISTIC_FALLBACK` | Direct DB access / mandatory paid LLM | Prevents hallucinations, SQL exposure, and vendor outages (`$0` runtime when `AI_ENABLED=false`); prose is templated rather than free-form when fallback is active. |
