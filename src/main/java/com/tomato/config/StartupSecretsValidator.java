@@ -6,6 +6,7 @@ import com.tomato.eval.config.EvalProperties;
 import com.tomato.payment.security.PaymentWebhookProperties;
 import com.tomato.rider.config.RiderLocationProperties;
 import com.tomato.security.jwt.JwtProperties;
+import com.tomato.security.ratelimit.RateLimitProperties;
 import com.tomato.support.config.SupportAiProperties;
 import com.tomato.tracking.config.TrackingProperties;
 import jakarta.annotation.PostConstruct;
@@ -33,6 +34,7 @@ public class StartupSecretsValidator {
     private final TrackingProperties trackingProperties;
     private final SupportAiProperties supportAiProperties;
     private final EvalProperties evalProperties;
+    private final RateLimitProperties rateLimitProperties;
 
     public StartupSecretsValidator(
             Environment environment,
@@ -43,7 +45,8 @@ public class StartupSecretsValidator {
             DispatchProperties dispatchProperties,
             TrackingProperties trackingProperties,
             SupportAiProperties supportAiProperties,
-            EvalProperties evalProperties
+            EvalProperties evalProperties,
+            RateLimitProperties rateLimitProperties
     ) {
         this.environment = environment;
         this.jwtProperties = jwtProperties;
@@ -54,6 +57,7 @@ public class StartupSecretsValidator {
         this.trackingProperties = trackingProperties;
         this.supportAiProperties = supportAiProperties;
         this.evalProperties = evalProperties;
+        this.rateLimitProperties = rateLimitProperties;
     }
 
     @PostConstruct
@@ -77,6 +81,7 @@ public class StartupSecretsValidator {
         validateTrackingConfiguration();
         validateSupportAiConfiguration();
         validateEvalConfiguration();
+        validateRateLimitConfiguration();
 
         if (environment.acceptsProfiles(Profiles.of("prod"))) {
             if (isPlaceholder(jwtSecret)) {
@@ -126,6 +131,26 @@ public class StartupSecretsValidator {
                 || dispatchProperties.exhaustedRetryDelaySeconds() < 0) {
             throw new IllegalStateException("Dispatch radius, timeout, attempt limit, and intervals must be valid");
         }
+        DispatchProperties.BatchingProperties batching = dispatchProperties.batching();
+        if (batching == null
+                || batching.maxOrdersPerRider() <= 0
+                || batching.maxOrdersPerRider() > 2
+                || !Double.isFinite(batching.maxPickupDistanceKm())
+                || batching.maxPickupDistanceKm() < 0.0
+                || !Double.isFinite(batching.maxDeliveryDistanceKm())
+                || batching.maxDeliveryDistanceKm() < 0.0) {
+            throw new IllegalStateException("Dispatch batching max orders (1-2) and distance thresholds must be valid");
+        }
+        DispatchProperties.SurgeProperties surge = dispatchProperties.surge();
+        if (surge == null
+                || !Double.isFinite(surge.demandSupplyThreshold())
+                || surge.demandSupplyThreshold() <= 0.0
+                || !Double.isFinite(surge.maxRadiusMultiplier())
+                || surge.maxRadiusMultiplier() < 1.0
+                || !Double.isFinite(surge.loadBalancePenaltyKmPerAssignedOrder())
+                || surge.loadBalancePenaltyKmPerAssignedOrder() < 0.0) {
+            throw new IllegalStateException("Dispatch surge threshold, radius multiplier, and load penalty must be valid");
+        }
     }
 
     private void validateTrackingConfiguration() {
@@ -172,6 +197,32 @@ public class StartupSecretsValidator {
         if (evalProperties.enabled()) {
             log.warn("Evaluation endpoint POST /api/eval/actors is ENABLED (EVAL_ENABLED=true). "
                     + "Disable it outside controlled challenge evaluation runs.");
+        }
+    }
+
+    private void validateRateLimitConfiguration() {
+        if (!StringUtils.hasText(rateLimitProperties.keyPrefix())) {
+            throw new IllegalStateException("Rate limit Redis key prefix must be non-blank");
+        }
+        validatePositivePolicy("auth-login", rateLimitProperties.authLogin(), false);
+        validatePositivePolicy("auth-register", rateLimitProperties.authRegister(), false);
+        validatePositivePolicy("orders-create", rateLimitProperties.ordersCreate(), false);
+        validatePositivePolicy("rider-location", rateLimitProperties.riderLocation(), false);
+        validatePositivePolicy("payment-webhook", rateLimitProperties.paymentWebhook(), false);
+        validatePositivePolicy("support-ask", rateLimitProperties.supportAsk(), true);
+        validatePositivePolicy("eval-actors", rateLimitProperties.evalActors(), false);
+    }
+
+    private void validatePositivePolicy(
+            String name,
+            RateLimitProperties.PolicyProperties policy,
+            boolean allowZeroLimitInherit
+    ) {
+        if (policy == null || policy.windowSeconds() <= 0) {
+            throw new IllegalStateException("Rate limit windowSeconds must be positive for policy: " + name);
+        }
+        if (allowZeroLimitInherit ? policy.limit() < 0 : policy.limit() <= 0) {
+            throw new IllegalStateException("Rate limit must be valid for policy: " + name);
         }
     }
 

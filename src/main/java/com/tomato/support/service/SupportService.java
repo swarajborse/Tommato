@@ -41,7 +41,6 @@ public class SupportService {
             );
         }
 
-        rateLimiter.checkAllowed(principal.getId());
         metrics.recordRequest();
 
         return supportAgent.handleQuestion(request.orderId(), trimmedQuestion, principal);

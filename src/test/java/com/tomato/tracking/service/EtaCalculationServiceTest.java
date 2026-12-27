@@ -152,4 +152,45 @@ class EtaCalculationServiceTest {
         assertThat(json.path("eta").path("is_estimate").asBoolean()).isTrue();
         assertThat(json.path("eta").path("minutes").asInt()).isEqualTo(7);
     }
+
+    @Test
+    void shouldAdjustEtaDeterministicallyForTwoBatchedOrders() {
+        UUID riderId = UUID.randomUUID();
+        Instant t1 = NOW.minusSeconds(120);
+        Instant t2 = NOW.minusSeconds(60);
+
+        // Same restaurant (19.8762, 75.3433); rider at restaurant.
+        // Order A drop is ~1 km north (19.8852), Order B drop is ~2 km north (19.8942).
+        TrackedOrderState orderA = new TrackedOrderState(
+                UUID.randomUUID(), OrderStatus.READY, riderId,
+                19.8762, 75.3433, 19.8852, 75.3433, t1
+        );
+        TrackedOrderState orderB = new TrackedOrderState(
+                UUID.randomUUID(), OrderStatus.READY, riderId,
+                19.8762, 75.3433, 19.8942, 75.3433, t2
+        );
+        RiderLocationSnapshot atRest = new RiderLocationSnapshot(
+                riderId, 19.8762, 75.3433, NOW.minusSeconds(2), RiderAvailabilityStatus.BUSY, true
+        );
+
+        TrackingEtaDto etaA = etaService.calculateEta(orderA, java.util.List.of(orderB), atRest, NOW);
+        TrackingEtaDto etaB = etaService.calculateEta(orderB, java.util.List.of(orderA), atRest, NOW);
+
+        // Same restaurant adds pickup buffer once; Order A is dropped first (~1 km), Order B adds A->B leg (~2 km total).
+        assertThat(etaA.available()).isTrue();
+        assertThat(etaB.available()).isTrue();
+        assertThat(etaA.distanceKm()).isCloseTo(1.0, Offset.offset(0.05));
+        assertThat(etaB.distanceKm()).isCloseTo(2.0, Offset.offset(0.05));
+        assertThat(etaB.minutes()).isGreaterThan(etaA.minutes());
+
+        // Different restaurants ~0.88 km apart and off-axis (both READY): adds extra pickup hop and pickup buffer.
+        TrackedOrderState otherRestB = new TrackedOrderState(
+                UUID.randomUUID(), OrderStatus.READY, riderId,
+                19.8820, 75.3490, 19.8942, 75.3433, t2
+        );
+        TrackingEtaDto singleA = etaService.calculateEta(orderA, atRest, NOW);
+        TrackingEtaDto multiRestA = etaService.calculateEta(orderA, java.util.List.of(otherRestB), atRest, NOW);
+        assertThat(multiRestA.minutes()).isGreaterThan(singleA.minutes());
+        assertThat(multiRestA.distanceKm()).isGreaterThan(singleA.distanceKm());
+    }
 }

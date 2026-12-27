@@ -65,7 +65,10 @@ class DispatchWorkerServiceTest {
     private final OrderPaymentEligibilityChecker paymentChecker = mock(OrderPaymentEligibilityChecker.class);
     private final RiderLocationQueryService locationQueryService = mock(RiderLocationQueryService.class);
     private final DispatchProperties properties = new DispatchProperties(5.0, 30L, 10, 1000L, 2000L, 30L);
+    private final OrderBatchCompatibilityEvaluator batchEvaluator = new OrderBatchCompatibilityEvaluator(properties);
     private final DispatchMetrics metrics = new DispatchMetrics(new SimpleMeterRegistry());
+    private final SurgeAssignmentStrategy surgeStrategy =
+            new SurgeAssignmentStrategy(orderRepository, locationQueryService, properties, metrics);
 
     private final DispatchWorkerService workerService = new DispatchWorkerService(
             outboxRepository,
@@ -76,6 +79,8 @@ class DispatchWorkerServiceTest {
             riderRepository,
             paymentChecker,
             locationQueryService,
+            batchEvaluator,
+            surgeStrategy,
             properties,
             metrics,
             immediateTransactionTemplate(),

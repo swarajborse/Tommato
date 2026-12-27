@@ -103,6 +103,16 @@ tomato:
     expiration-check-interval-ms: ${DISPATCH_EXPIRATION_CHECK_INTERVAL_MS:2000}
     exhausted-retry-delay-seconds: ${DISPATCH_EXHAUSTED_RETRY_DELAY_SECONDS:30}
     worker-enabled: ${DISPATCH_WORKER_ENABLED:true}
+    batching:
+      enabled: ${DISPATCH_BATCHING_ENABLED:true}
+      max-orders-per-rider: ${DISPATCH_BATCH_MAX_ORDERS:2}
+      max-pickup-distance-km: ${DISPATCH_BATCH_MAX_PICKUP_DISTANCE_KM:1.5}
+      max-delivery-distance-km: ${DISPATCH_BATCH_MAX_DELIVERY_DISTANCE_KM:3.0}
+    surge:
+      enabled: ${DISPATCH_SURGE_ENABLED:false}
+      demand-supply-threshold: ${DISPATCH_SURGE_THRESHOLD:1.5}
+      max-radius-multiplier: ${DISPATCH_SURGE_MAX_RADIUS_MULTIPLIER:1.5}
+      load-balance-penalty-km-per-assigned-order: ${DISPATCH_SURGE_LOAD_PENALTY_KM:0.75}
   tracking:
     heartbeat-enabled: ${TRACKING_SSE_HEARTBEAT_ENABLED:true}
     sse:
@@ -134,3 +144,30 @@ tomato:
     max-riders: ${EVAL_MAX_RIDERS:500}
     max-restaurants: ${EVAL_MAX_RESTAURANTS:100}
     max-customers: ${EVAL_MAX_CUSTOMERS:1000}
+  rate-limit:
+    enabled: ${RATE_LIMIT_ENABLED:true}
+    key-prefix: ${RATE_LIMIT_KEY_PREFIX:tomato:rl}
+    trust-forwarded-headers: ${RATE_LIMIT_TRUST_FORWARDED_HEADERS:false}
+    trusted-proxy-hops: ${RATE_LIMIT_TRUSTED_PROXY_HOPS:1}
+    auth-login:
+      limit: ${RATE_LIMIT_AUTH_LOGIN_LIMIT:20}
+      window-seconds: ${RATE_LIMIT_AUTH_LOGIN_WINDOW_SECONDS:60}
+    auth-register:
+      limit: ${RATE_LIMIT_AUTH_REGISTER_LIMIT:10}
+      window-seconds: ${RATE_LIMIT_AUTH_REGISTER_WINDOW_SECONDS:60}
+    orders-create:
+      limit: ${RATE_LIMIT_ORDERS_CREATE_LIMIT:60}
+      window-seconds: ${RATE_LIMIT_ORDERS_CREATE_WINDOW_SECONDS:60}
+    rider-location:
+      limit: ${RATE_LIMIT_RIDER_LOCATION_LIMIT:30}
+      window-seconds: ${RATE_LIMIT_RIDER_LOCATION_WINDOW_SECONDS:60}
+    payment-webhook:
+      limit: ${RATE_LIMIT_PAYMENT_WEBHOOK_LIMIT:600}
+      window-seconds: ${RATE_LIMIT_PAYMENT_WEBHOOK_WINDOW_SECONDS:60}
+    support-ask:
+      # 0 inherits tomato.ai.rate-limit-per-minute (AI_RATE_LIMIT_PER_MINUTE, default 30).
+      limit: ${RATE_LIMIT_SUPPORT_ASK_LIMIT:0}
+      window-seconds: ${RATE_LIMIT_SUPPORT_ASK_WINDOW_SECONDS:60}
+    eval-actors:
+      limit: ${RATE_LIMIT_EVAL_ACTORS_LIMIT:20}
+      window-seconds: ${RATE_LIMIT_EVAL_ACTORS_WINDOW_SECONDS:60}

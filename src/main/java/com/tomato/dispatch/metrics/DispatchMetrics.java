@@ -18,9 +18,14 @@ public class DispatchMetrics {
     private final Counter workflowsExhausted;
     private final Counter processingFailures;
     private final Counter assignmentConflicts;
+    private final Counter batchAccepted;
+    private final Counter surgeActivations;
+    private final Counter surgeFallbacks;
     private final Timer dispatchLatency;
+    private final MeterRegistry meterRegistry;
 
     public DispatchMetrics(MeterRegistry meterRegistry) {
+        this.meterRegistry = meterRegistry;
         this.eventsReceived = meterRegistry.counter("tomato.dispatch.events.received");
         this.dispatchAttempts = meterRegistry.counter("tomato.dispatch.attempts");
         this.offersCreated = meterRegistry.counter("tomato.dispatch.offers.created");
@@ -30,6 +35,9 @@ public class DispatchMetrics {
         this.workflowsExhausted = meterRegistry.counter("tomato.dispatch.exhausted");
         this.processingFailures = meterRegistry.counter("tomato.dispatch.failures");
         this.assignmentConflicts = meterRegistry.counter("tomato.dispatch.conflicts");
+        this.batchAccepted = meterRegistry.counter("tomato.dispatch.batch.accepted");
+        this.surgeActivations = meterRegistry.counter("tomato.dispatch.surge.activations");
+        this.surgeFallbacks = meterRegistry.counter("tomato.dispatch.surge.fallbacks");
         this.dispatchLatency = meterRegistry.timer("tomato.dispatch.latency");
     }
 
@@ -67,6 +75,23 @@ public class DispatchMetrics {
 
     public void recordAssignmentConflict() {
         assignmentConflicts.increment();
+    }
+
+    public void recordBatchAccepted() {
+        batchAccepted.increment();
+    }
+
+    public void recordBatchRejected(String reason) {
+        String safeReason = (reason == null || reason.isBlank()) ? "UNKNOWN" : reason;
+        meterRegistry.counter("tomato.dispatch.batch.rejected", "reason", safeReason).increment();
+    }
+
+    public void recordSurgeActivation() {
+        surgeActivations.increment();
+    }
+
+    public void recordSurgeFallback() {
+        surgeFallbacks.increment();
     }
 
     public void recordDispatchLatency(Duration duration) {

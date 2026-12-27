@@ -95,7 +95,13 @@ public class SecurityConfig {
                 "Cache-Control",
                 "X-Signature"
         ));
-        config.setExposedHeaders(List.of("Content-Type", "Cache-Control"));
+        config.setExposedHeaders(List.of(
+                "Content-Type",
+                "Cache-Control",
+                "Retry-After",
+                "X-RateLimit-Limit",
+                "X-RateLimit-Remaining"
+        ));
         config.setAllowCredentials(false);
         config.setMaxAge(3600L);
 

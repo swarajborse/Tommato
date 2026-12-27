@@ -1,6 +1,7 @@
 package com.tomato.tracking.dto;
 
 import com.tomato.order.enums.OrderStatus;
+import java.time.Instant;
 import java.util.UUID;
 
 /**
@@ -14,6 +15,27 @@ public record TrackedOrderState(
         Double restaurantLatitude,
         Double restaurantLongitude,
         Double deliveryLatitude,
-        Double deliveryLongitude
+        Double deliveryLongitude,
+        Instant assignedAt
 ) {
+    public TrackedOrderState(
+            UUID orderId,
+            OrderStatus orderStatus,
+            UUID assignedRiderId,
+            Double restaurantLatitude,
+            Double restaurantLongitude,
+            Double deliveryLatitude,
+            Double deliveryLongitude
+    ) {
+        this(
+                orderId,
+                orderStatus,
+                assignedRiderId,
+                restaurantLatitude,
+                restaurantLongitude,
+                deliveryLatitude,
+                deliveryLongitude,
+                null
+        );
+    }
 }

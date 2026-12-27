@@ -50,7 +50,18 @@ public class SupportRateLimiter {
                 timestamps.pollFirst();
             }
             if (timestamps.size() >= maxPerMinute) {
-                throw new TooManyRequestsException("Support request rate limit exceeded. Please try again shortly.");
+                Instant oldest = timestamps.peekFirst();
+                long retryAfterSeconds = 1L;
+                if (oldest != null) {
+                    long remaining = oldest.plusSeconds(WINDOW_SECONDS).getEpochSecond() - now.getEpochSecond();
+                    retryAfterSeconds = Math.max(1L, remaining);
+                }
+                throw new TooManyRequestsException(
+                        "Support request rate limit exceeded. Please try again shortly.",
+                        retryAfterSeconds,
+                        maxPerMinute,
+                        0L
+                );
             }
             timestamps.addLast(now);
         }

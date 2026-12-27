@@ -49,6 +49,13 @@ class CorsConfigTest {
         assertThat(config.getAllowedOrigins()).containsExactly("https://tomato-live.vercel.app");
         assertThat(config.getAllowCredentials()).isFalse();
         assertThat(config.getAllowedHeaders()).contains("Authorization", "Idempotency-Key", "Last-Event-ID", "Content-Type");
+        assertThat(config.getExposedHeaders()).contains(
+                "Content-Type",
+                "Cache-Control",
+                "Retry-After",
+                "X-RateLimit-Limit",
+                "X-RateLimit-Remaining"
+        );
         assertThat(config.checkOrigin("https://tomato-live.vercel.app")).isEqualTo("https://tomato-live.vercel.app");
         assertThat(config.checkOrigin("https://evil.example.com")).isNull();
     }

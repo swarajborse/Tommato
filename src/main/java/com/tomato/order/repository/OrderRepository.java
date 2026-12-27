@@ -27,4 +27,19 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT o FROM Order o WHERE o.id = :id")
     Optional<Order> findByIdForUpdate(@Param("id") UUID id);
+
+    @Query("""
+            SELECT COUNT(o) FROM Order o
+            JOIN o.restaurant r
+            WHERE o.status = com.tomato.order.enums.OrderStatus.READY
+              AND o.assignedRider IS NULL
+              AND r.latitude BETWEEN :minLat AND :maxLat
+              AND r.longitude BETWEEN :minLng AND :maxLng
+            """)
+    long countUnassignedReadyOrdersInBoundingBox(
+            @Param("minLat") double minLat,
+            @Param("maxLat") double maxLat,
+            @Param("minLng") double minLng,
+            @Param("maxLng") double maxLng
+    );
 }

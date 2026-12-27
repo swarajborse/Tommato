@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 import com.tomato.common.enums.ErrorCode;
 import com.tomato.common.exception.ForbiddenOperationException;
 import com.tomato.customer.entity.Customer;
+import com.tomato.dispatch.config.DispatchProperties;
 import com.tomato.dispatch.dto.OrderReadyOutboxSignal;
 import com.tomato.dispatch.dto.RiderOfferActionResponse;
 import com.tomato.dispatch.dto.RiderOffersResponse;
@@ -72,6 +73,9 @@ class RiderOfferServiceTest {
     private final RiderLocationStore locationStore = mock(RiderLocationStore.class);
     private final RiderLocationProperties locationProperties =
             new RiderLocationProperties(60L, 60L, 5.0, 5000L, "tomato:riders:geo", "tomato:riders:last_seen", "tomato:riders:availability");
+    private final OrderBatchCompatibilityEvaluator batchEvaluator = new OrderBatchCompatibilityEvaluator(
+            new DispatchProperties(5.0, 30L, 10, 1000L, 2000L, 30L)
+    );
     private final DispatchMetrics metrics = new DispatchMetrics(new SimpleMeterRegistry());
     private final ApplicationEventPublisher eventPublisher = mock(ApplicationEventPublisher.class);
 
@@ -86,6 +90,7 @@ class RiderOfferServiceTest {
             locationQueryService,
             locationStore,
             locationProperties,
+            batchEvaluator,
             metrics,
             eventPublisher,
             immediateTransactionTemplate(),

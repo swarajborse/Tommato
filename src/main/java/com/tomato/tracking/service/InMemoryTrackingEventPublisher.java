@@ -124,6 +124,9 @@ public class InMemoryTrackingEventPublisher implements TrackingEventPublisher {
                     terminalSeq,
                     terminalPayload
             );
+            if (event.assignedRiderId() != null) {
+                refreshSiblingEtas(orderId, event.assignedRiderId(), timestamp);
+            }
             return;
         }
 
@@ -132,17 +135,30 @@ public class InMemoryTrackingEventPublisher implements TrackingEventPublisher {
         if (event.newStatus() == OrderStatus.PICKED_UP && event.assignedRiderId() != null) {
             RiderLocationSnapshot liveLoc = loadRiderLocationSafely(event.assignedRiderId());
             if (liveLoc != null && liveLoc.online()) {
-                TrackedOrderState state = new TrackedOrderState(
-                        orderId,
-                        event.newStatus(),
-                        event.assignedRiderId(),
-                        event.restaurantLatitude(),
-                        event.restaurantLongitude(),
-                        event.deliveryLatitude(),
-                        event.deliveryLongitude()
-                );
-                TrackingEtaDto eta = etaCalculator.calculateEta(state, liveLoc, timestamp);
+                List<TrackedOrderState> activeForRider = loadActiveOrdersForRider(event.assignedRiderId());
+                TrackedOrderState state = activeForRider.stream()
+                        .filter(o -> o.orderId().equals(orderId))
+                        .findFirst()
+                        .orElseGet(() -> new TrackedOrderState(
+                                orderId,
+                                event.newStatus(),
+                                event.assignedRiderId(),
+                                event.restaurantLatitude(),
+                                event.restaurantLongitude(),
+                                event.deliveryLatitude(),
+                                event.deliveryLongitude()
+                        ));
+                List<TrackedOrderState> siblings = activeForRider.stream()
+                        .filter(o -> !o.orderId().equals(orderId))
+                        .toList();
+                TrackingEtaDto eta = etaCalculator.calculateEta(state, siblings, liveLoc, timestamp);
                 emitEtaUpdate(orderId, eta);
+                for (TrackedOrderState sibling : siblings) {
+                    if (trackingRouter.hasSubscribersForOrder(sibling.orderId())) {
+                        TrackingEtaDto siblingEta = etaCalculator.calculateEta(sibling, activeForRider, liveLoc, timestamp);
+                        emitEtaUpdate(sibling.orderId(), siblingEta);
+                    }
+                }
             }
         }
     }
@@ -150,52 +166,72 @@ public class InMemoryTrackingEventPublisher implements TrackingEventPublisher {
     @Override
     public void publishRiderAssigned(RiderAssignedEvent event) {
         UUID orderId = event.orderId();
-        if (!trackingRouter.hasSubscribersForOrder(orderId)) {
+        if (!trackingRouter.hasAnySubscribers()) {
             return;
         }
 
         Instant now = Instant.now(clock);
         RiderLocationSnapshot liveLocation = loadRiderLocationSafely(event.riderId());
-        TrackedOrderState state = new TrackedOrderState(
-                orderId,
-                event.orderStatus(),
-                event.riderId(),
-                event.restaurantLatitude(),
-                event.restaurantLongitude(),
-                event.deliveryLatitude(),
-                event.deliveryLongitude()
-        );
-        TrackingEtaDto eta = etaCalculator.calculateEta(state, liveLocation, now);
+        List<TrackedOrderState> activeForRider = loadActiveOrdersForRider(event.riderId());
+        TrackedOrderState state = activeForRider.stream()
+                .filter(o -> o.orderId().equals(orderId))
+                .findFirst()
+                .orElseGet(() -> new TrackedOrderState(
+                        orderId,
+                        event.orderStatus(),
+                        event.riderId(),
+                        event.restaurantLatitude(),
+                        event.restaurantLongitude(),
+                        event.deliveryLatitude(),
+                        event.deliveryLongitude(),
+                        event.assignedAt()
+                ));
+        List<TrackedOrderState> siblings = activeForRider.stream()
+                .filter(o -> !o.orderId().equals(orderId))
+                .toList();
 
-        long assignSeq = trackingRouter.nextSequence(orderId, 0L);
-        String assignEventId = InMemoryTrackingRouter.formatEventId(orderId, assignSeq);
-        RiderAssignedTrackingPayload assignPayload = new RiderAssignedTrackingPayload(
-                assignEventId,
-                assignSeq,
-                orderId,
-                event.riderId(),
-                event.assignedAt() != null ? event.assignedAt() : now,
-                eta,
-                now
-        );
-        trackingRouter.broadcastToOrder(orderId, "rider_assigned", assignEventId, assignSeq, assignPayload);
+        if (trackingRouter.hasSubscribersForOrder(orderId)) {
+            TrackingEtaDto eta = etaCalculator.calculateEta(state, siblings, liveLocation, now);
 
-        if (liveLocation != null && liveLocation.online()) {
-            long locSeq = trackingRouter.nextSequence(orderId, assignSeq);
-            String locEventId = InMemoryTrackingRouter.formatEventId(orderId, locSeq);
-            RiderLocationTrackingPayload locPayload = new RiderLocationTrackingPayload(
-                    locEventId,
-                    locSeq,
+            long assignSeq = trackingRouter.nextSequence(orderId, 0L);
+            String assignEventId = InMemoryTrackingRouter.formatEventId(orderId, assignSeq);
+            RiderAssignedTrackingPayload assignPayload = new RiderAssignedTrackingPayload(
+                    assignEventId,
+                    assignSeq,
                     orderId,
                     event.riderId(),
-                    liveLocation.latitude(),
-                    liveLocation.longitude(),
-                    liveLocation.lastSeenAt()
+                    event.assignedAt() != null ? event.assignedAt() : now,
+                    eta,
+                    now
             );
-            trackingRouter.broadcastToOrder(orderId, "rider_location", locEventId, locSeq, locPayload);
+            trackingRouter.broadcastToOrder(orderId, "rider_assigned", assignEventId, assignSeq, assignPayload);
+
+            if (liveLocation != null && liveLocation.online()) {
+                long locSeq = trackingRouter.nextSequence(orderId, assignSeq);
+                String locEventId = InMemoryTrackingRouter.formatEventId(orderId, locSeq);
+                RiderLocationTrackingPayload locPayload = new RiderLocationTrackingPayload(
+                        locEventId,
+                        locSeq,
+                        orderId,
+                        event.riderId(),
+                        liveLocation.latitude(),
+                        liveLocation.longitude(),
+                        liveLocation.lastSeenAt()
+                );
+                trackingRouter.broadcastToOrder(orderId, "rider_location", locEventId, locSeq, locPayload);
+            }
+
+            emitEtaUpdate(orderId, eta);
         }
 
-        emitEtaUpdate(orderId, eta);
+        if (liveLocation != null && liveLocation.online()) {
+            for (TrackedOrderState sibling : siblings) {
+                if (trackingRouter.hasSubscribersForOrder(sibling.orderId())) {
+                    TrackingEtaDto siblingEta = etaCalculator.calculateEta(sibling, activeForRider, liveLocation, now);
+                    emitEtaUpdate(sibling.orderId(), siblingEta);
+                }
+            }
+        }
     }
 
     @Override
@@ -204,25 +240,8 @@ public class InMemoryTrackingEventPublisher implements TrackingEventPublisher {
             return;
         }
 
-        List<TrackedOrderState> activeOrders = transactionTemplate.execute(status -> {
-            status.setRollbackOnly();
-            List<Order> orders = orderRepository.findByAssignedRiderIdAndStatusIn(
-                    event.riderId(),
-                    ACTIVE_LOCATION_TRACKABLE_STATUSES
-            );
-            return orders.stream()
-                    .map(o -> new TrackedOrderState(
-                            o.getId(),
-                            o.getStatus(),
-                            event.riderId(),
-                            o.getRestaurant().getLatitude(),
-                            o.getRestaurant().getLongitude(),
-                            o.getDeliveryLatitude(),
-                            o.getDeliveryLongitude()
-                    ))
-                    .toList();
-        });
-        if (activeOrders == null || activeOrders.isEmpty()) {
+        List<TrackedOrderState> activeOrders = loadActiveOrdersForRider(event.riderId());
+        if (activeOrders.isEmpty()) {
             return;
         }
 
@@ -256,8 +275,56 @@ public class InMemoryTrackingEventPublisher implements TrackingEventPublisher {
             );
             trackingRouter.broadcastToOrder(orderId, "rider_location", locEventId, locSeq, locPayload);
 
-            TrackingEtaDto eta = etaCalculator.calculateEta(orderState, freshLocation, calculatedAt);
+            List<TrackedOrderState> siblings = activeOrders.stream()
+                    .filter(o -> !o.orderId().equals(orderId))
+                    .toList();
+            TrackingEtaDto eta = etaCalculator.calculateEta(orderState, siblings, freshLocation, calculatedAt);
             emitEtaUpdate(orderId, eta);
+        }
+    }
+
+    private List<TrackedOrderState> loadActiveOrdersForRider(UUID riderId) {
+        List<TrackedOrderState> activeOrders = transactionTemplate.execute(status -> {
+            status.setRollbackOnly();
+            List<Order> orders = orderRepository.findByAssignedRiderIdAndStatusIn(
+                    riderId,
+                    ACTIVE_LOCATION_TRACKABLE_STATUSES
+            );
+            return orders.stream()
+                    .map(o -> new TrackedOrderState(
+                            o.getId(),
+                            o.getStatus(),
+                            riderId,
+                            o.getRestaurant().getLatitude(),
+                            o.getRestaurant().getLongitude(),
+                            o.getDeliveryLatitude(),
+                            o.getDeliveryLongitude(),
+                            o.getAssignedAt()
+                    ))
+                    .toList();
+        });
+        return activeOrders != null ? activeOrders : List.of();
+    }
+
+    private void refreshSiblingEtas(UUID completedOrderId, UUID riderId, Instant timestamp) {
+        if (!trackingRouter.hasAnySubscribers()) {
+            return;
+        }
+        List<TrackedOrderState> remaining = loadActiveOrdersForRider(riderId).stream()
+                .filter(o -> !o.orderId().equals(completedOrderId))
+                .toList();
+        if (remaining.isEmpty()) {
+            return;
+        }
+        RiderLocationSnapshot liveLoc = loadRiderLocationSafely(riderId);
+        if (liveLoc == null || !liveLoc.online()) {
+            return;
+        }
+        for (TrackedOrderState sibling : remaining) {
+            if (trackingRouter.hasSubscribersForOrder(sibling.orderId())) {
+                TrackingEtaDto eta = etaCalculator.calculateEta(sibling, remaining, liveLoc, timestamp);
+                emitEtaUpdate(sibling.orderId(), eta);
+            }
         }
     }
 

@@ -52,6 +52,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class RiderOfferService {
 
     private static final Logger log = LoggerFactory.getLogger(RiderOfferService.class);
+    private static final List<OrderStatus> ACTIVE_BATCH_STATUSES =
+            List.of(OrderStatus.READY, OrderStatus.PICKED_UP);
 
     private final DispatchOfferRepository offerRepository;
     private final DispatchWorkflowRepository workflowRepository;
@@ -63,6 +65,7 @@ public class RiderOfferService {
     private final RiderLocationQueryService riderLocationQueryService;
     private final RiderLocationStore riderLocationStore;
     private final RiderLocationProperties riderLocationProperties;
+    private final OrderBatchCompatibilityEvaluator batchCompatibilityEvaluator;
     private final DispatchMetrics metrics;
     private final ApplicationEventPublisher eventPublisher;
     private final TransactionTemplate transactionTemplate;
@@ -79,6 +82,7 @@ public class RiderOfferService {
             RiderLocationQueryService riderLocationQueryService,
             RiderLocationStore riderLocationStore,
             RiderLocationProperties riderLocationProperties,
+            OrderBatchCompatibilityEvaluator batchCompatibilityEvaluator,
             DispatchMetrics metrics,
             ApplicationEventPublisher eventPublisher,
             TransactionTemplate transactionTemplate,
@@ -94,6 +98,7 @@ public class RiderOfferService {
         this.riderLocationQueryService = riderLocationQueryService;
         this.riderLocationStore = riderLocationStore;
         this.riderLocationProperties = riderLocationProperties;
+        this.batchCompatibilityEvaluator = batchCompatibilityEvaluator;
         this.metrics = metrics;
         this.eventPublisher = eventPublisher;
         this.transactionTemplate = transactionTemplate;
@@ -266,6 +271,23 @@ public class RiderOfferService {
         if (!rider.hasRemainingCapacity()) {
             metrics.recordAssignmentConflict();
             throw new DispatchConflictException("Rider has reached maximum assigned order capacity");
+        }
+
+        // Atomically recheck max-2 batch cap and pickup/delivery compatibility under the held riders row lock
+        // without locking any other order row (preserves strict global lock order).
+        List<Order> activeAssignedOrders =
+                orderRepository.findByAssignedRiderIdAndStatusIn(rider.getId(), ACTIVE_BATCH_STATUSES);
+        OrderBatchCompatibilityEvaluator.BatchCompatibilityResult batchCheck =
+                batchCompatibilityEvaluator.evaluate(order, rider, activeAssignedOrders, List.of());
+        if (!batchCheck.compatible()) {
+            metrics.recordBatchRejected(batchCheck.reason());
+            metrics.recordAssignmentConflict();
+            throw new DispatchConflictException(
+                    "Offer cannot be accepted because it is incompatible with an active order (" + batchCheck.reason() + ")"
+            );
+        }
+        if (batchCheck.isBatched()) {
+            metrics.recordBatchAccepted();
         }
 
         int currentAssigned = rider.getAssignedOrderCount() != null ? rider.getAssignedOrderCount() : 0;

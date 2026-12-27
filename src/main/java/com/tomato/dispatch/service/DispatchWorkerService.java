@@ -48,6 +48,8 @@ public class DispatchWorkerService {
     private static final int MAX_TECHNICAL_RETRIES = 5;
     private static final List<DispatchOfferStatus> ACTIVE_OFFER_STATUSES =
             List.of(DispatchOfferStatus.PENDING, DispatchOfferStatus.ACCEPTED);
+    private static final List<OrderStatus> ACTIVE_BATCH_STATUSES =
+            List.of(OrderStatus.READY, OrderStatus.PICKED_UP);
 
     private final DispatchOutboxEventRepository outboxRepository;
     private final DispatchWorkflowRepository workflowRepository;
@@ -57,6 +59,8 @@ public class DispatchWorkerService {
     private final RiderRepository riderRepository;
     private final OrderPaymentEligibilityChecker paymentEligibilityChecker;
     private final RiderLocationQueryService riderLocationQueryService;
+    private final OrderBatchCompatibilityEvaluator batchCompatibilityEvaluator;
+    private final SurgeAssignmentStrategy surgeAssignmentStrategy;
     private final DispatchProperties properties;
     private final DispatchMetrics metrics;
     private final TransactionTemplate transactionTemplate;
@@ -71,6 +75,8 @@ public class DispatchWorkerService {
             RiderRepository riderRepository,
             OrderPaymentEligibilityChecker paymentEligibilityChecker,
             RiderLocationQueryService riderLocationQueryService,
+            OrderBatchCompatibilityEvaluator batchCompatibilityEvaluator,
+            SurgeAssignmentStrategy surgeAssignmentStrategy,
             DispatchProperties properties,
             DispatchMetrics metrics,
             TransactionTemplate transactionTemplate,
@@ -84,6 +90,8 @@ public class DispatchWorkerService {
         this.riderRepository = riderRepository;
         this.paymentEligibilityChecker = paymentEligibilityChecker;
         this.riderLocationQueryService = riderLocationQueryService;
+        this.batchCompatibilityEvaluator = batchCompatibilityEvaluator;
+        this.surgeAssignmentStrategy = surgeAssignmentStrategy;
         this.properties = properties;
         this.metrics = metrics;
         this.transactionTemplate = transactionTemplate;
@@ -151,9 +159,16 @@ public class DispatchWorkerService {
                 properties.searchRadiusKm(),
                 fetchLimit
         );
+        List<NearbyRiderCandidate> rankedNearby = surgeAssignmentStrategy.selectAndRankCandidates(
+                precheck.restaurantLat(),
+                precheck.restaurantLng(),
+                properties.searchRadiusKm(),
+                nearby,
+                fetchLimit
+        );
 
         Set<UUID> excluded = new HashSet<>(precheck.excludedRiderIds());
-        List<UUID> orderedCandidates = nearby.stream()
+        List<UUID> orderedCandidates = rankedNearby.stream()
                 .map(NearbyRiderCandidate::riderId)
                 .filter(id -> !excluded.contains(id))
                 .toList();
@@ -278,10 +293,25 @@ public class DispatchWorkerService {
                 continue;
             }
             Rider candidate = candidateOpt.get();
-            if (isDurableEligible(candidate)) {
-                selectedRider = candidate;
-                break;
+            if (!isDurableEligible(candidate)) {
+                continue;
             }
+            // Recheck batch cap (max 2) and pickup/delivery compatibility under the held riders row lock
+            // without acquiring any cross-order row locks (preserves global lock order).
+            List<Order> assignedOrders =
+                    orderRepository.findByAssignedRiderIdAndStatusIn(candidate.getId(), ACTIVE_BATCH_STATUSES);
+            List<DispatchOffer> pendingOffers =
+                    offerRepository.findActionableOffersForRider(candidate.getId(), DispatchOfferStatus.PENDING, now);
+            OrderBatchCompatibilityEvaluator.BatchCompatibilityResult batchCheck =
+                    batchCompatibilityEvaluator.evaluate(order, candidate, assignedOrders, pendingOffers);
+            if (!batchCheck.compatible()) {
+                metrics.recordBatchRejected(batchCheck.reason());
+                log.debug("Skipped riderId={} for orderId={} due to batch incompatibility: {}",
+                        candidate.getId(), orderId, batchCheck.reason());
+                continue;
+            }
+            selectedRider = candidate;
+            break;
         }
 
         metrics.recordDispatchAttempt();

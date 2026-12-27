@@ -17,3 +17,26 @@ tomato:
     location:
       # Prevent background real-clock sweeps in cached IT contexts from evicting controllable-clock test riders.
       offline-monitor-enabled: false
+  rate-limit:
+    # Keep Redis rate-limiting path active in regression ITs without tripping localhost bursts.
+    auth-login:
+      limit: 10000
+      window-seconds: 60
+    auth-register:
+      limit: 10000
+      window-seconds: 60
+    orders-create:
+      limit: 10000
+      window-seconds: 60
+    rider-location:
+      limit: 10000
+      window-seconds: 60
+    payment-webhook:
+      limit: 10000
+      window-seconds: 60
+    support-ask:
+      limit: 10000
+      window-seconds: 60
+    eval-actors:
+      limit: 10000
+      window-seconds: 60

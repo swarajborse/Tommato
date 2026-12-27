@@ -37,6 +37,26 @@ public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
+    @ExceptionHandler(TooManyRequestsException.class)
+    public ResponseEntity<ApiResponse<Void>> handleTooManyRequests(
+            TooManyRequestsException ex,
+            HttpServletRequest request
+    ) {
+        request.removeAttribute(HandlerMapping.PRODUCIBLE_MEDIA_TYPES_ATTRIBUTE);
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(ex.getStatus())
+                .contentType(MediaType.APPLICATION_JSON);
+        if (ex.getRetryAfterSeconds() != null) {
+            builder.header("Retry-After", Long.toString(Math.max(1L, ex.getRetryAfterSeconds())));
+        }
+        if (ex.getRateLimit() != null) {
+            builder.header("X-RateLimit-Limit", Integer.toString(ex.getRateLimit()));
+        }
+        if (ex.getRateLimitRemaining() != null) {
+            builder.header("X-RateLimit-Remaining", Long.toString(Math.max(0L, ex.getRateLimitRemaining())));
+        }
+        return builder.body(ApiResponse.failure(ex.getErrorCode(), ex.getMessage(), request.getRequestURI()));
+    }
+
     @ExceptionHandler(TomatoException.class)
     public ResponseEntity<ApiResponse<Void>> handleTomatoException(
             TomatoException ex,
