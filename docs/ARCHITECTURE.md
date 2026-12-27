@@ -533,6 +533,10 @@ stateDiagram-v2
    - **Single-Instance Scope:** Cross-instance SSE delivery requires swapping `InMemoryTrackingRouter` / `InMemoryTrackingEventPublisher` with a Redis Pub/Sub broker and is not claimed in Phase 6.
 5. **Order Idempotency, Status Locking & Payment Webhook Durability (Phases 2–3 Preserved):**
    - `REQUIRES_NEW` transaction boundaries, `SELECT ... FOR UPDATE` row locks (orders locked before payments), partial unique `uq_payments_order_succeeded`, and raw-body HMAC-SHA256 verification remain intact.
+6. **Bonus Features — Order Batching, Surge-Aware Assignment & Distributed Rate Limiting:**
+   - **Order Batching (`OrderBatchCompatibilityEvaluator` + `EtaCalculationService`):** Enforces a hard maximum of `2` active orders per rider (regardless of higher `riders.capacity`), pickup distance `<= 1.5 km`, and delivery distance `<= 3.0 km`. Re-evaluated atomically under the already-held `riders` row lock during both offer creation (checking assigned `READY`/`PICKED_UP` orders and live `PENDING` offers) and offer acceptance (checking other assigned orders) with zero cross-order row locks. Batch-aware ETA picks up `READY` orders in `(assignedAt, orderId)` order (pickup buffer once per distinct restaurant `> 50 m` apart) and delivers greedily nearest-next up to the target order across SSE snapshots/events and AI support `EtaTool`.
+   - **Surge-Aware Assignment (`SurgeAssignmentStrategy`):** Disabled by default (`DISPATCH_SURGE_ENABLED=false`). When enabled and local unassigned `READY` orders / fresh `AVAILABLE` riders `>= 1.5` (or supply is `0` with demand `> 0`), expands `GEOSEARCH` radius up to `1.5×` and ranks candidates by `distanceKm + assignedOrderCount * 0.75`. Runs strictly outside DB transactions/locks, falls back cleanly to baseline nearest-distance ordering on error, and never modifies customer prices or order totals.
+   - **Distributed Rate Limiting (`RedisRateLimiter` + `RateLimitInterceptor` + `ClientIpResolver`):** Atomic Redis Lua fixed-window script (`INCR`, `EXPIRE`, `TTL < 0` guard) protects `login`, `register`, `orders`, `rider location`, `payment webhook`, `support`, and `eval` (skipped when `EVAL_ENABLED=false` so HTTP `404` is preserved). All policies fail open on Redis outage (`support_ask` falls back to in-memory `SupportRateLimiter`), emit `Retry-After` / `X-RateLimit-Limit` / `X-RateLimit-Remaining` (exposed via CORS), and ignore `X-Forwarded-For` unless `RATE_LIMIT_TRUST_FORWARDED_HEADERS=true`.
 
 ---
 
@@ -540,13 +544,13 @@ stateDiagram-v2
 
 The following capabilities remain deferred outside the current single-instance modular monolith:
 - Multi-instance Redis Pub/Sub SSE broadcast fan-out (current `InMemoryTrackingRouter` is single-instance with bounded sequence/status caches)
-- Redis-backed distributed rate limiting and gateway/WAF rate limits on auth/order/webhook/eval routes
+- Gateway/WAF edge rate limiting ahead of Tomcat (application-level rate limiting is now Redis-backed via Lua scripts)
 - Trusted restaurant menu catalogue pricing validation (Phase 2 uses provisional client-supplied `unit_price`)
 - Zero-downtime dual-secret HMAC webhook rotation
 - External commercial LLM provider live verification (implemented via `OpenAiCompatibleLlmClient`, tested against local embedded JDK `HttpServer` / deterministic fallback)
 - Automated CVE scanning (Trivy / OWASP Dependency-Check in CI)
 
-*(Completed since Phase 7: explicit env-driven CORS allowlist via `CORS_ALLOWED_ORIGINS` and public cloud deployment on Railway + Vercel.)*
+*(Completed since Phase 7: explicit env-driven CORS allowlist via `CORS_ALLOWED_ORIGINS`, public cloud deployment on Railway + Vercel, Redis-backed distributed rate limiting, max-2 compatible order batching with batch-aware ETA, and opt-in surge-aware assignment — bonus features verified locally and pending Railway redeploy.)*
 
 ---
 

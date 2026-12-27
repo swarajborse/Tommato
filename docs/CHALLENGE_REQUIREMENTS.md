@@ -1,6 +1,6 @@
 # Tomato Live — Challenge Requirements Matrix (`docs/CHALLENGE_REQUIREMENTS.md`)
 
-**Status Snapshot:** `2026-12-26` (Phase 10 complete — **`83/83` unit + `73/73` Testcontainers ITs = `156/156` passed**, Docker Compose `prod` stack healthy, live HTTP/SSE/AI & 100-rider/200-order simulator **VERIFIED**; cloud deployment remains **`NOT DEPLOYED`**).
+**Status Snapshot:** `2026-12-27` (Bonus features implemented & verified locally — **`105/105` unit + `82/82` Testcontainers ITs = `187/187` passed**; prior Phase 10/11 local Docker Compose & 200-/300-order simulations remain recorded below; bonus features not yet deployed to Railway).
 
 | Requirement | Implementation | Test Evidence | Status |
 |---|---|---|---|
@@ -21,4 +21,7 @@
 | Evaluation actors | `EvalController` (`POST /api/eval/actors`), `EvalActorService`, `EvalProperties` (`EVAL_ENABLED=false` default) | `EvalActorServiceTest`, `EvalActorsDisabledIT`, `EvalActorsEnabledIT` + live Compose & simulator bootstrap (`829.77 ms` for 310 actors) | **Verified** |
 | Simulator | `tools/simulator/simulate.py`, `tools/simulator/sign_webhook.py`, `docs/SIMULATOR.md` | [sim_report_20261226_110841.md](../reports/sim_report_20261226_110841.md) — `200/200` delivered, `7,435/0` HTTP reqs (`0.00%` error) | **Verified** |
 | OpenAPI docs | `OpenApiConfig` (`v8 (Phase 8)`), Springdoc `2.8.13` (`/docs`, `/v3/api-docs`) | `OpenApiAndSwaggerIT` + live `/docs` (`200`) & `/v3/api-docs` (`200`, `29` paths) | **Verified** |
-| Deployment | `Dockerfile`, `docker-compose.yml`, `.env.example`, `application-prod.yml` | Local `docker compose build --no-cache` + `up -d --wait` (`prod` profile healthy, `0` leaked secrets); **no cloud deployment configured** | **Partial** (local Docker verified; cloud NOT DEPLOYED) |
+| Deployment | `Dockerfile`, `docker-compose.yml`, `.env.example`, `application-prod.yml` | Local `docker compose build --no-cache` + `up -d --wait` (`prod` profile healthy, `0` leaked secrets); Railway + Vercel deployed previously (bonus features pending redeploy) | **Verified (bonus pending redeploy)** |
+| Bonus: Order Batching | `OrderBatchCompatibilityEvaluator`, `DispatchWorkerService`, `RiderOfferService`, `EtaCalculationService` (max `2`, `1.5 km` pickup, `3.0 km` delivery) | `OrderBatchCompatibilityEvaluatorTest`, `EtaCalculationServiceTest`, `OrderBatchingIT` (`187/187` green) | **Verified (local)** |
+| Bonus: Surge-Aware Assignment | `SurgeAssignmentStrategy`, `OrderRepository.countUnassignedReadyOrdersInBoundingBox`, `DispatchProperties.SurgeProperties` (`DISPATCH_SURGE_ENABLED=false` default, no price changes) | `SurgeAssignmentStrategyTest`, `DispatchSurgeAssignmentIT` (`187/187` green) | **Verified (local, opt-in)** |
+| Bonus: Distributed Rate Limiting | `RedisRateLimiter` (atomic Lua + TTL), `RateLimitInterceptor`, `ClientIpResolver`, `SecurityConfig` CORS exposed headers, `SupportRateLimiter` fallback | `RedisRateLimiterTest`, `ClientIpResolverTest`, `CorsConfigTest`, `DistributedRateLimitIT`, `DistributedRateLimitEvalDisabledIT` (`187/187` green) | **Verified (local)** |

@@ -63,6 +63,9 @@ Full component, ER, and state-machine diagrams: [docs/ARCHITECTURE.md](docs/ARCH
 - **Payments & Replay Protection:** `POST /api/payments/initiate` + raw-body HMAC-SHA256 `POST /api/payments/webhook` with `±300s` timestamp tolerance, durable event-ID uniqueness, `200 duplicate:true` for legitimate retries, `409` on payload conflict or double settlement.
 - **Rider Tracking & Offline Detection:** Atomic Redis Lua `GEOADD`/`ZADD`/`HSET` with zero PostgreSQL write per steady-state 5s ping, `503` on Redis outage (no stale DB fallback), clock-driven 60s background eviction.
 - **Async Dispatch & Concurrency Safety:** Transactional outbox + `AFTER_COMMIT` `@Async` wakeup + `FOR UPDATE SKIP LOCKED` recovery, 30s offer timeout cascade, partial unique indexes (`one PENDING` / `one ACCEPTED` per order), strict lock order (`orders -> dispatch_workflows -> dispatch_offers -> riders`), `CHECK (assigned_order_count <= capacity)`, idempotent `capacity_released`.
+- **Bonus — Order Batching & Batch-Aware ETA:** `OrderBatchCompatibilityEvaluator` caps every rider at **2 active orders** regardless of higher configured `capacity`, enforcing pickup proximity (`<= 1.5 km`) and delivery proximity (`<= 3.0 km`) atomically under the held `riders` row lock during both offer creation and acceptance. `EtaCalculationService` computes deterministic multi-stop ETAs for SSE tracking and AI support `EtaTool`.
+- **Bonus — Surge-Aware Assignment (Opt-In):** `SurgeAssignmentStrategy` (`DISPATCH_SURGE_ENABLED=false` default) compares local unassigned `READY` orders to fresh `AVAILABLE` riders, expanding search radius (`max 1.5×`) and balancing load (`+0.75 km` effective penalty per active assigned order) when demand/supply `>= 1.5`. Preserves exact nearest-distance ordering when disabled or below threshold, falls back safely on error, and never changes customer pricing.
+- **Bonus — Distributed Redis Rate Limiting:** Atomic Lua fixed-window rate limiter (`INCR` + `EXPIRE` + `TTL < 0` guard) in `RedisRateLimiter` covering `login`, `register`, `orders`, `rider location`, `payment webhook`, `support`, and `eval` (skipped when `EVAL_ENABLED=false` so HTTP `404` is preserved). Fails open on transient Redis errors (`support_ask` falls back to in-memory `SupportRateLimiter`), emits `Retry-After` / `X-RateLimit-Limit` / `X-RateLimit-Remaining` (exposed via CORS), and ignores `X-Forwarded-For` unless `RATE_LIMIT_TRUST_FORWARDED_HEADERS=true`.
 - **Real-Time SSE & ETA:** `GET /api/orders/{id}/track` (`text/event-stream`), pre-stream JSON auth errors, after-commit events (`snapshot`, `order_status`, `rider_assigned`, `rider_location`, `eta_update`, `order_delivered`, `order_cancelled`, `heartbeat`), stage-aware Haversine ETA, bounded single-instance emitter/sequence/dedup caches.
 - **Grounded AI Support & Delay Analysis:** `POST /api/support/ask` over 5 service-backed tools (zero direct repo access), regex `SupportGroundingGuard`, prompt-injection bypass, per-user rate limit (`429`), optional `OpenAiCompatibleLlmClient` with `DETERMINISTIC_FALLBACK`, and admin `GET /api/admin/orders/{id}/delay-analysis`.
 - **Evaluation Harness & Simulator:** Feature-flagged `POST /api/eval/actors` (`EVAL_ENABLED=false` default) + standalone Python 3 simulator (`tools/simulator/simulate.py`) and raw-body signer (`tools/simulator/sign_webhook.py`).
@@ -98,6 +101,11 @@ Key environment variables (full list in [.env.example](.env.example)):
 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` | `HOST` in `prod` | `localhost` / `6379` | Redis 7 connection |
 | `EVAL_ENABLED` | No | `false` | Enables `POST /api/eval/actors` (`404` when `false`) |
 | `DISPATCH_OFFER_TIMEOUT_SECONDS` | No | `30` | Offer acceptance timeout |
+| `DISPATCH_BATCHING_ENABLED` / `DISPATCH_BATCH_MAX_ORDERS` | No | `true` / `2` | Compatible order batching (hard max `2` active orders/rider) |
+| `DISPATCH_BATCH_MAX_PICKUP_DISTANCE_KM` / `DELIVERY_DISTANCE_KM` | No | `1.5` / `3.0` | Batch pickup & drop-off Haversine compatibility limits |
+| `DISPATCH_SURGE_ENABLED` / `DISPATCH_SURGE_THRESHOLD` | No | `false` / `1.5` | Opt-in demand/supply surge-aware assignment (no price changes) |
+| `DISPATCH_SURGE_MAX_RADIUS_MULTIPLIER` / `LOAD_PENALTY_KM` | No | `1.5` / `0.75` | Surge radius expansion cap & per-assigned-order score penalty |
+| `RATE_LIMIT_ENABLED` / `RATE_LIMIT_TRUST_FORWARDED_HEADERS` | No | `true` / `false` | Redis Lua fixed-window rate limits; rightmost-hop `X-Forwarded-For` only when trusted |
 | `RIDER_OFFLINE_THRESHOLD_SECONDS` | No | `60` | Heartbeat expiry threshold |
 | `AI_ENABLED` / `AI_API_KEY` / `AI_MODEL` | No | `false` | Optional OpenAI-compatible LLM (fallback active when `false`) |
 | `CORS_ALLOWED_ORIGINS` | No | *(empty)* | Comma-separated explicit allowed origins (no wildcard `*`); set to frontend origin for cross-origin deployments |
@@ -259,10 +267,12 @@ Captured directly from the production frontend build (`frontend/dist`, Demo Mode
 
 ## Test Results & Measured Local Simulation
 
-### Automated Backend Test Suite (`./mvnw -B clean verify`)
-- **Unit tests (Surefire):** **`83 / 83` passed** (`0` failures, `0` errors, `0` skipped)
-- **Integration / Concurrency / E2E tests (Failsafe, PostgreSQL 16 + Redis 7 Testcontainers):** **`73 / 73` passed** (`0` failures, `0` errors, `0` skipped)
-- **Total:** **`156 / 156` passed**
+### Automated Backend Test Suite (`./mvnw -B verify`)
+- **Unit tests (Surefire):** **`105 / 105` passed** (`0` failures, `0` errors, `0` skipped)
+- **Integration / Concurrency / E2E tests (Failsafe, PostgreSQL 16 + Redis 7 Testcontainers):** **`82 / 82` passed** (`0` failures, `0` errors, `0` skipped)
+- **Total:** **`187 / 187` passed** *(includes `RedisRateLimiterTest`, `ClientIpResolverTest`, `DistributedRateLimitIT`, `DistributedRateLimitEvalDisabledIT`, `OrderBatchCompatibilityEvaluatorTest`, `OrderBatchingIT`, `SurgeAssignmentStrategyTest`, and `DispatchSurgeAssignmentIT`)*
+
+*(Note: Local 200- and 300-order simulations below were recorded prior to adding the three bonus features and have not yet been re-run on the updated code; bonus features are not yet deployed to Railway.)*
 
 ### Load Simulations (Local Single-Instance Docker Compose)
 
@@ -306,8 +316,11 @@ Phase 11 dispatch latencies: `READY` HTTP p50/p95/p99 = `263.36 / 551.99 / 776.2
 | Grounded AI Support & Admin Delay Analysis | **DONE (Fallback)** | 5 read-only tools + regex grounding guard (`DETERMINISTIC_FALLBACK` when `AI_ENABLED=false`) |
 | Eval Harness (`POST /api/eval/actors`) & Python Simulator | **DONE** | `EVAL_ENABLED=true` on Railway; `300/300` local sim in `80.56 s` |
 | React 19 Frontend (4 Role Dashboards + Maps + Demo Mode) | **DONE** | Deployed on Vercel (`https://tomato-live-smoky-two.vercel.app`) |
-| Explicit CORS Allowlist (`CORS_ALLOWED_ORIGINS`) | **DONE** | Wildcard `*` rejected, evil origin `403`, Vercel origin verified |
-| Multi-instance SSE / Rate Limiting & Menu Catalogue Pricing | **DEFERRED** | Single-instance in-memory router; client `unit_price` snapshot |
+| Explicit CORS Allowlist (`CORS_ALLOWED_ORIGINS`) | **DONE** | Wildcard `*` rejected, evil origin `403`, Vercel origin verified; exposes `Retry-After` / `X-RateLimit-*` |
+| Order Batching (max 2, pickup `1.5 km`, delivery `3.0 km`, batch ETA) | **DONE (Local Verified)** | `OrderBatchCompatibilityEvaluatorTest` + `OrderBatchingIT` (`187/187` green); pending deploy to Railway |
+| Surge-Aware Assignment (opt-in, no price changes) | **DONE (Local Verified)** | `SurgeAssignmentStrategyTest` + `DispatchSurgeAssignmentIT` (`DISPATCH_SURGE_ENABLED=false` default); pending deploy to Railway |
+| Distributed Redis Rate Limiting (Lua + TTL, fail-open) | **DONE (Local Verified)** | `RedisRateLimiterTest` + `ClientIpResolverTest` + `DistributedRateLimit*IT` (7 policies, `429` headers); pending deploy to Railway |
+| Multi-instance SSE & Menu Catalogue Pricing | **DEFERRED** | Single-instance `InMemoryTrackingRouter`; client `unit_price` snapshot |
 
 ---
 
@@ -343,7 +356,8 @@ This repository was developed with AI coding-agent assistance (**Antigravity / G
   - **CORS:** Explicit allowlist via `CORS_ALLOWED_ORIGINS=https://tomato-live-smoky-two.vercel.app` (wildcard `*` rejected; `evil.example.com` returns `403`). Cross-origin JWT auth (`GET /api/auth/me` `200`, `POST /api/orders` `201`) and `fetch()` SSE streaming (`GET /api/orders/{id}/track` `200 text/event-stream`) verified directly in Chrome with `0` CORS errors.
   - **Architecture:** Vercel static SPA (`frontend/`, `vercel.json` SPA rewrites & security headers) → `3` Railway services (`tomato-live-api`, private `Postgres` `18.7` with `500 MB` persistent volume, private `Redis` `7.4.12` with `--requirepass` and no extra volume) in region `ams`, capped at `0.5 GB` RAM / `1 vCPU` per service (`JAVA_TOOL_OPTIONS="-Xmx256m -XX:MaxMetaspaceSize=128m -Xss256k -XX:+UseSerialGC -XX:ReservedCodeCacheSize=48m"`).
   - **Free/Trial Caveats:** Active `1s`/`2s`/`10s` schedulers prevent Railway's `5–10m` outbound-inactivity sleep while running; measured idle RAM (`~441 MiB` combined) + CPU + `0.5 GB` volume projects **`~$4.6–$4.9/mo`** (near the `$5.00` monthly credit ceiling; Railway hard-stops services when credits run out). Do not run the 300-order stress test against the Free/Trial deployment. `EVAL_ENABLED=true` is enabled for challenge evaluation — set it to `false` afterward. Flyway `11.7.2` logs a harmless version warning against PostgreSQL `18.7` (`V1`–`V5` applied cleanly in `0.269s`).
-- **Single-Instance Scope:** `InMemoryTrackingRouter` (SSE) and `SupportRateLimiter` are scoped to one JVM instance (swap to Redis Pub/Sub & Redis counters before horizontal scaling).
+- **Single-Instance Scope:** `InMemoryTrackingRouter` (SSE) is scoped to one JVM instance (swap to Redis Pub/Sub before horizontal scaling). Rate limiting is now Redis-backed via Lua scripts (`RedisRateLimiter`), with `SupportRateLimiter` retained as a bounded in-memory fallback when Redis is transiently unreachable.
+- **Bonus Features Deployment Note:** Distributed rate limiting, max-2 order batching, batch-aware ETA, and opt-in surge-aware assignment are implemented and locally verified (`187/187` tests) but **not yet deployed to Railway** (awaiting owner approval/redeploy).
 - **External LLM & Catalogue Pricing:** `OpenAiCompatibleLlmClient` was tested via embedded HTTP mock server / deterministic fallback (no commercial LLM credentials configured). Order `unit_price` values are provisional client-supplied snapshots pending menu catalogue lookup.
-- **Hardening Deferred:** Single active `PAYMENT_WEBHOOK_SECRET`, gateway-level rate limiting on auth/order/webhook/eval routes, and CI CVE scanning (Trivy / OWASP Dependency-Check not installed locally).
+- **Hardening Deferred:** Single active `PAYMENT_WEBHOOK_SECRET`, optional gateway/WAF rate limiting ahead of Tomcat, proxy header verification before enabling `RATE_LIMIT_TRUST_FORWARDED_HEADERS=true` on Railway, and CI CVE scanning (Trivy / OWASP Dependency-Check not installed locally).
 - **Repo Visibility:** Public on GitHub (`https://github.com/swarajborse/Tommato`).

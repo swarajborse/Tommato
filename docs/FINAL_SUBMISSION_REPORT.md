@@ -105,10 +105,11 @@ See [docs/SECURITY_AUDIT.md](SECURITY_AUDIT.md). Verified static checks: zero co
 1. **Railway `trial`/`$0` plan budget ceiling:** Active `1s`/`2s`/`10s` schedulers prevent idle sleeping while running; measured idle usage (`~441 MiB` RAM + `~0.011` vCPU + `0.5 GB` volume) projects **`~$4.6–$4.9/mo`** (near the `$5.00` credit cap, after which Railway hard-stops services). Full 300-order stress test was run locally, not on Railway Free.
 2. `POST /api/payments/webhook` requires `POST /api/payments/initiate` first (`404` on missing payment record).
 3. All endpoints wrap responses in `ApiResponse<T>` (`data.*`) rather than flat top-level JSON.
-4. `InMemoryTrackingRouter` (SSE) and `SupportRateLimiter` are single-instance only (no Redis Pub/Sub fan-out yet).
+4. `InMemoryTrackingRouter` (SSE) is single-instance only (no Redis Pub/Sub fan-out yet). Application rate limiting is now Redis-backed (`RedisRateLimiter` Lua fixed-window, `SupportRateLimiter` fallback).
 5. `OpenAiCompatibleLlmClient` tested only via embedded JDK `HttpServer` mock / deterministic fallback (no commercial LLM credentials configured).
 6. Provisional client-supplied `unit_price` (no trusted restaurant menu catalogue).
-7. Single active `PAYMENT_WEBHOOK_SECRET`, no explicit CORS allowlist, no auth/order rate limiting, no automated CVE scan tool installed, fallback lock-order note `F-05`, Flyway `11.7.2` warning on PostgreSQL `18.7`, custom settings opt DB services out of Railway template support, and `EVAL_ENABLED=true` active for evaluation.
+7. Single active `PAYMENT_WEBHOOK_SECRET`, no automated CVE scan tool installed, fallback lock-order note `F-05`, Flyway `11.7.2` warning on PostgreSQL `18.7`, custom settings opt DB services out of Railway template support, and `EVAL_ENABLED=true` active for evaluation.
+8. **Bonus features (2026-12-27, verified locally at `105/105` unit + `82/82` ITs = `187/187`):** distributed Redis rate limiting (`RATE_LIMIT_*`), max-2 compatible order batching + batch-aware ETA (`DISPATCH_BATCHING_*`), and opt-in surge-aware assignment (`DISPATCH_SURGE_ENABLED=false` default, no customer pricing changes) are implemented and tested locally, **not yet deployed to Railway** (and local 200-/300-order simulations were run prior to these changes).
 
 ## 11. Strict Estimated Score (Internal Engineering Estimate)
 
