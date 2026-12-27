@@ -234,7 +234,36 @@ Full frontend docs: [frontend/README.md](frontend/README.md).
 
 ---
 
-## Measured Local Simulation & Phase 14 Integration Results
+## Screenshots
+
+Captured directly from the production frontend build (`frontend/dist`, Demo Mode mock data clearly badged) and the live Railway Swagger UI:
+
+| Login & Demo Mode Switcher | Customer Dashboard (Live Map, Timeline & ETA) |
+|---|---|
+| ![Login Page](docs/screenshots/login.png) | ![Customer Dashboard](docs/screenshots/customer-dashboard.png) |
+
+| Restaurant Dashboard (State-Guarded Actions) | Rider Dashboard (Offers, GPS Sim & Map) |
+|---|---|
+| ![Restaurant Dashboard](docs/screenshots/restaurant-dashboard.png) | ![Rider Dashboard](docs/screenshots/rider-dashboard.png) |
+
+| Admin Operations Overview | Admin Nearby Riders (Redis GEO Map) |
+|---|---|
+| ![Admin Dashboard](docs/screenshots/admin-dashboard.png) | ![Admin Riders GEO Map](docs/screenshots/admin-riders-map.png) |
+
+| Live Railway OpenAPI / Swagger UI (`/docs`) |
+|---|
+| ![Swagger UI](docs/screenshots/swagger-ui.png) |
+
+---
+
+## Test Results & Measured Local Simulation
+
+### Automated Backend Test Suite (`./mvnw -B clean verify`)
+- **Unit tests (Surefire):** **`83 / 83` passed** (`0` failures, `0` errors, `0` skipped)
+- **Integration / Concurrency / E2E tests (Failsafe, PostgreSQL 16 + Redis 7 Testcontainers):** **`73 / 73` passed** (`0` failures, `0` errors, `0` skipped)
+- **Total:** **`156 / 156` passed**
+
+### Load Simulations (Local Single-Instance Docker Compose)
 
 Verified on local single-instance `prod`-profile Docker Compose (`PostgreSQL 16.16`, `Redis 7.4.11`, `Java 21.0.13.1`, Docker VM `12` CPUs / `~3.69 GiB` RAM):
 
@@ -275,4 +304,4 @@ Phase 11 dispatch latencies: `READY` HTTP p50/p95/p99 = `263.36 / 551.99 / 776.2
 - **Single-Instance Scope:** `InMemoryTrackingRouter` (SSE) and `SupportRateLimiter` are scoped to one JVM instance (swap to Redis Pub/Sub & Redis counters before horizontal scaling).
 - **External LLM & Catalogue Pricing:** `OpenAiCompatibleLlmClient` was tested via embedded HTTP mock server / deterministic fallback (no commercial LLM credentials configured). Order `unit_price` values are provisional client-supplied snapshots pending menu catalogue lookup.
 - **Hardening Deferred:** Single active `PAYMENT_WEBHOOK_SECRET`, same-origin CORS default, gateway-level rate limiting on auth/order/webhook/eval routes, and CI CVE scanning (Trivy / OWASP Dependency-Check not installed locally).
-- **Repo Visibility:** `swarajborse/Tommato` is currently private on GitHub (Railway GitHub App is connected for deployment).
+- **Repo Visibility:** Public on GitHub (`https://github.com/swarajborse/Tommato`).
