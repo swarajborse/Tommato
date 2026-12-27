@@ -71,10 +71,12 @@ curl -f http://localhost:8080/actuator/health
 - **Project / Environment / Region:** `tomato-live` (`6a8eac35-4b73-4b18-9ebe-05a6bbb35f60`) / `production` / `ams`
 - **Workspace Plan:** `trial` (`$5.00` available credit, `$0.00` invoiced, no paid plan attached, `sleepApplication: true` on all services)
 - **Public URLs:**
+  - **Live Frontend (Vercel):** `https://tomato-live-smoky-two.vercel.app` (`frontend/vercel.json` SPA rewrites + security headers; `VITE_API_BASE_URL` and `VITE_DEMO_MODE=false` configured for Production & Preview)
   - **Backend API:** `https://tomato-live-api-production-ca40bf90.up.railway.app`
   - **Swagger UI:** `https://tomato-live-api-production-ca40bf90.up.railway.app/docs`
   - **OpenAPI JSON:** `https://tomato-live-api-production-ca40bf90.up.railway.app/v3/api-docs` (`29` paths)
   - **Health Check:** `https://tomato-live-api-production-ca40bf90.up.railway.app/actuator/health` (`200`, `{"status":"UP","groups":["liveness","readiness"]}`)
+  - **CORS Verified (`8a92a41` / `70d87ee2`):** `CORS_ALLOWED_ORIGINS=https://tomato-live-smoky-two.vercel.app` (rejects wildcard `*` and disallowed origins with `403`). Cross-origin `GET /api/auth/me` (`200`), `POST /api/orders` (`201`), `GET /api/orders/{id}/track` (`200 text/event-stream`), and direct reload `/customer` (`200` + JWT restore) verified in Chrome with `0` CORS errors.
 - **Services (exact 3 services, `0.5 GB` RAM / `1 vCPU` cap each):**
   1. `tomato-live-api` — GitHub `swarajborse/Tommato` (`main`, `Dockerfile`, commit `71a96c0` with `PORT` fallback, `watchPatterns: ["src/**", "pom.xml", "Dockerfile"]`)
   2. `Postgres` — `ghcr.io/railwayapp-templates/postgres-ssl:18` (PostgreSQL `18.7`, private `postgres.railway.internal`, `500 MB` persistent volume at `/var/lib/postgresql/data`, zero public exposure)

@@ -6,7 +6,7 @@ A food delivery backend built with **Java 21, Spring Boot 3.5.7, PostgreSQL 16 (
 > 1. **Response Envelope:** All non-SSE JSON endpoints return `{ "success": true, "data": { ... }, "timestamp": "..." }` (`data.id`, `data.status`, `data.total`, `data.offers[]`, `data.{riders,restaurants,customers}`). Errors use `{ "success": false, "error": { "code", "message", "details", "timestamp", "path" } }`. See [docs/FINAL_API_COMPATIBILITY.md](docs/FINAL_API_COMPATIBILITY.md).
 > 2. **Payment Precondition:** Call `POST /api/payments/initiate` **before** sending a signed `payment.succeeded` webhook to `POST /api/payments/webhook` (`404` if no `PENDING` payment exists).
 > 3. **Evaluation Hook:** `POST /api/eval/actors` is disabled (`404`) unless `EVAL_ENABLED=true`.
-> 4. **Deployment Status:** Live on **Railway (`trial` / `$0` plan)** at `https://tomato-live-api-production-ca40bf90.up.railway.app` — see [docs/DEPLOYMENT_CHECKLIST.md](docs/DEPLOYMENT_CHECKLIST.md). Local `prod`-profile Docker Compose is also verified.
+> 4. **Deployment Status:** **FULLY DEPLOYED PUBLICLY** — React frontend on **Vercel** (`https://tomato-live-smoky-two.vercel.app`), Spring Boot + PostgreSQL 18.7 + Redis 7.4.12 on **Railway (`trial` / `$0` plan)** (`https://tomato-live-api-production-ca40bf90.up.railway.app`) with explicit CORS allowlist & verified cross-origin JWT + SSE. See [docs/DEPLOYMENT_CHECKLIST.md](docs/DEPLOYMENT_CHECKLIST.md).
 
 ---
 
@@ -100,6 +100,7 @@ Key environment variables (full list in [.env.example](.env.example)):
 | `DISPATCH_OFFER_TIMEOUT_SECONDS` | No | `30` | Offer acceptance timeout |
 | `RIDER_OFFLINE_THRESHOLD_SECONDS` | No | `60` | Heartbeat expiry threshold |
 | `AI_ENABLED` / `AI_API_KEY` / `AI_MODEL` | No | `false` | Optional OpenAI-compatible LLM (fallback active when `false`) |
+| `CORS_ALLOWED_ORIGINS` | No | *(empty)* | Comma-separated explicit allowed origins (no wildcard `*`); set to frontend origin for cross-origin deployments |
 | `SERVER_PORT` / `POSTGRES_PORT` / `REDIS_PORT` | No | `8080` / `5432` / `6379` | Host port mappings |
 
 ### 2. Start Full Stack with Docker Compose (`prod` profile)
@@ -294,14 +295,16 @@ Phase 11 dispatch latencies: `READY` HTTP p50/p95/p99 = `263.36 / 551.99 / 776.2
 
 ## Known Limitations & Deployment Status
 
-- **Public Deployment (Railway `trial` / `$0`, no paid plan):**
-  - **Backend API:** `https://tomato-live-api-production-ca40bf90.up.railway.app`
+- **Public Deployment (Vercel + Railway `trial` / `$0`, no paid plan):**
+  - **Live Frontend (Vercel):** `https://tomato-live-smoky-two.vercel.app`
+  - **Backend API (Railway):** `https://tomato-live-api-production-ca40bf90.up.railway.app`
   - **Swagger UI:** `https://tomato-live-api-production-ca40bf90.up.railway.app/docs`
   - **OpenAPI JSON:** `https://tomato-live-api-production-ca40bf90.up.railway.app/v3/api-docs` (`29` paths)
   - **Health:** `https://tomato-live-api-production-ca40bf90.up.railway.app/actuator/health` (`200 UP`)
-  - **Architecture:** `3` Railway services (`tomato-live-api`, private `Postgres` `18.7` with `500 MB` persistent volume, private `Redis` `7.4.12` with `--requirepass` and no extra volume) in region `ams`, capped at `0.5 GB` RAM / `1 vCPU` per service (`JAVA_TOOL_OPTIONS="-Xmx256m -XX:MaxMetaspaceSize=128m -Xss256k -XX:+UseSerialGC -XX:ReservedCodeCacheSize=48m"`).
+  - **CORS:** Explicit allowlist via `CORS_ALLOWED_ORIGINS=https://tomato-live-smoky-two.vercel.app` (wildcard `*` rejected; `evil.example.com` returns `403`). Cross-origin JWT auth (`GET /api/auth/me` `200`, `POST /api/orders` `201`) and `fetch()` SSE streaming (`GET /api/orders/{id}/track` `200 text/event-stream`) verified directly in Chrome with `0` CORS errors.
+  - **Architecture:** Vercel static SPA (`frontend/`, `vercel.json` SPA rewrites & security headers) → `3` Railway services (`tomato-live-api`, private `Postgres` `18.7` with `500 MB` persistent volume, private `Redis` `7.4.12` with `--requirepass` and no extra volume) in region `ams`, capped at `0.5 GB` RAM / `1 vCPU` per service (`JAVA_TOOL_OPTIONS="-Xmx256m -XX:MaxMetaspaceSize=128m -Xss256k -XX:+UseSerialGC -XX:ReservedCodeCacheSize=48m"`).
   - **Free/Trial Caveats:** Active `1s`/`2s`/`10s` schedulers prevent Railway's `5–10m` outbound-inactivity sleep while running; measured idle RAM (`~441 MiB` combined) + CPU + `0.5 GB` volume projects **`~$4.6–$4.9/mo`** (near the `$5.00` monthly credit ceiling; Railway hard-stops services when credits run out). Do not run the 300-order stress test against the Free/Trial deployment. `EVAL_ENABLED=true` is enabled for challenge evaluation — set it to `false` afterward. Flyway `11.7.2` logs a harmless version warning against PostgreSQL `18.7` (`V1`–`V5` applied cleanly in `0.269s`).
 - **Single-Instance Scope:** `InMemoryTrackingRouter` (SSE) and `SupportRateLimiter` are scoped to one JVM instance (swap to Redis Pub/Sub & Redis counters before horizontal scaling).
 - **External LLM & Catalogue Pricing:** `OpenAiCompatibleLlmClient` was tested via embedded HTTP mock server / deterministic fallback (no commercial LLM credentials configured). Order `unit_price` values are provisional client-supplied snapshots pending menu catalogue lookup.
-- **Hardening Deferred:** Single active `PAYMENT_WEBHOOK_SECRET`, same-origin CORS default, gateway-level rate limiting on auth/order/webhook/eval routes, and CI CVE scanning (Trivy / OWASP Dependency-Check not installed locally).
+- **Hardening Deferred:** Single active `PAYMENT_WEBHOOK_SECRET`, gateway-level rate limiting on auth/order/webhook/eval routes, and CI CVE scanning (Trivy / OWASP Dependency-Check not installed locally).
 - **Repo Visibility:** Public on GitHub (`https://github.com/swarajborse/Tommato`).
