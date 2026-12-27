@@ -66,6 +66,7 @@ Full component, ER, and state-machine diagrams: [docs/ARCHITECTURE.md](docs/ARCH
 - **Real-Time SSE & ETA:** `GET /api/orders/{id}/track` (`text/event-stream`), pre-stream JSON auth errors, after-commit events (`snapshot`, `order_status`, `rider_assigned`, `rider_location`, `eta_update`, `order_delivered`, `order_cancelled`, `heartbeat`), stage-aware Haversine ETA, bounded single-instance emitter/sequence/dedup caches.
 - **Grounded AI Support & Delay Analysis:** `POST /api/support/ask` over 5 service-backed tools (zero direct repo access), regex `SupportGroundingGuard`, prompt-injection bypass, per-user rate limit (`429`), optional `OpenAiCompatibleLlmClient` with `DETERMINISTIC_FALLBACK`, and admin `GET /api/admin/orders/{id}/delay-analysis`.
 - **Evaluation Harness & Simulator:** Feature-flagged `POST /api/eval/actors` (`EVAL_ENABLED=false` default) + standalone Python 3 simulator (`tools/simulator/simulate.py`) and raw-body signer (`tools/simulator/sign_webhook.py`).
+- **Web Frontend (`frontend/`):** Responsive React 19 + TypeScript + Vite 6 + Tailwind CSS 4 + Leaflet/OpenStreetMap SaaS dashboards for Customer, Restaurant, Rider, and Admin roles with Live API mode (via Vite proxy / `VITE_API_BASE_URL`) and clearly labeled Demo Mode.
 
 ---
 
@@ -193,7 +194,47 @@ See [docs/SIMULATOR.md](docs/SIMULATOR.md).
 
 ---
 
-## Measured Local Simulation Results
+## Frontend Dashboard (`frontend/`)
+
+A separate **React 19 + TypeScript + Vite + Tailwind CSS 4 + React Router 7 + Axios + Leaflet/OpenStreetMap** frontend lives under [`frontend/`](frontend/) with zero modifications to backend code:
+
+```text
+frontend/src/
+  components/   # Reusable UI, OrderTimeline, LiveDeliveryMap (DOM-safe popups), SupportChatPanel
+  pages/        # Login, Customer, Restaurant, Rider, and Admin dashboards
+  layouts/      # Responsive DashboardLayout (collapsible sidebar, topbar, Live/Demo badges)
+  services/     # Centralized Axios client, auth/order/rider/support/admin, fetch() SSE, demoStore
+  hooks/        # useOrderTracking (SSE + Demo), useTrackedOrders
+  types/        # Exact mirrors of backend ApiResponse<T> and Java DTOs/enums
+  context/      # AuthContext (sessionStorage JWT), ToastContext
+  utils/        # Formatters, role state-machine guards, storage helpers
+```
+
+### Setup & Run
+```bash
+cd frontend
+npm install
+cp .env.example .env.local
+npm run dev    # http://localhost:5173
+```
+- **Local backend:** keep `VITE_API_BASE_URL=` empty and `VITE_API_PROXY_TARGET=http://localhost:8080`.
+- **Railway backend:** keep `VITE_API_BASE_URL=` empty and set `VITE_API_PROXY_TARGET=https://tomato-live-api-production-ca40bf90.up.railway.app`.
+- **Production build:** `npm run typecheck && npm run build` (outputs static `frontend/dist/`). Serve behind a same-origin reverse proxy routing `/api/*` → backend (SSE buffering disabled), or enable explicit CORS on the backend for separate-origin hosting.
+
+### Demo Mode vs Live Mode
+| Aspect | Live Mode (`Live API` badge) | Demo Mode (`DEMO MODE — Mock Data` banner) |
+|---|---|---|
+| Data source | Real Spring Boot REST & SSE APIs (`VITE_API_BASE_URL` / Vite proxy) | In-memory `demoStore.ts` mock dataset (zero backend calls) |
+| Auth | Real HS256 JWT stored in `sessionStorage` only | Simulated role switcher (`Customer`/`Restaurant`/`Rider`/`Admin`) |
+| Order discovery | Created & UUID-looked-up orders saved in `localStorage` (`GET /api/orders/:id`) | Pre-seeded orders across all lifecycle states |
+| Payments | `POST /api/payments/initiate` (`PENDING`); settled via signed backend webhook | Simulated instant settlement clearly labeled mock |
+| Maps & Support | Live Redis GEO / SSE stream & `POST /api/support/ask` | Simulated GPS movement & mock grounded replies |
+
+Full frontend docs: [frontend/README.md](frontend/README.md).
+
+---
+
+## Measured Local Simulation & Phase 14 Integration Results
 
 Verified on local single-instance `prod`-profile Docker Compose (`PostgreSQL 16.16`, `Redis 7.4.11`, `Java 21.0.13.1`, Docker VM `12` CPUs / `~3.69 GiB` RAM):
 
@@ -204,6 +245,11 @@ Verified on local single-instance `prod`-profile Docker Compose (`PostgreSQL 16.
 
 Phase 11 dispatch latencies: `READY` HTTP p50/p95/p99 = `263.36 / 551.99 / 776.29 ms`; `READY -> first offer` = `2070.5 / 4172.0 / 4719.47 ms`; `READY -> assignment` = `2789.0 / 32518.35 / 34035.37 ms` (tail reflects real 30s offer timeout cascades).
 
+### Phase 14 — Live Frontend-to-Railway Integration Audit ([docs/PHASE_14_LIVE_INTEGRATION_AUDIT.md](docs/PHASE_14_LIVE_INTEGRATION_AUDIT.md))
+- **Live HTTP/SSE checks against Railway (`run=48d52f`, all 4 roles, zero Demo Mode):** **`46 PASS` / `0 FAIL` / `0 BLOCKED`** (auth, RBAC `401/403`, idempotency `201/409`, payment initiate + HMAC webhook, restaurant `ACCEPTED/READY`, rider online/GPS ping/offer/accept + duplicate `409`, live SSE `snapshot`/`rider_location`/`eta_update`, AI support `DETERMINISTIC_FALLBACK`, pickup/delivery + capacity release, Admin users/nearby/location/eligibility/dispatch/delay-analysis/active toggle).
+- **Frontend build:** `npm run typecheck` **PASS (`0` errors)** · `npm run build` **PASS (`3.19s`, `JS 611.70 kB` / `187.12 kB` gzip)**.
+- **Live Chrome QA (Customer & Rider, `390px`/`768px`/`1280px`):** `0` unexpected console/HTTP errors, `0` React warnings (`1` expected `404` on intentional invalid restaurant UUID test).
+
 > **Scope Disclaimer:** These single-instance local measurements verify functional correctness and concurrency safety under controlled load; they do **not** prove sustained `50,000` orders/day peak multi-replica production capacity.
 
 ---
@@ -213,7 +259,7 @@ Phase 11 dispatch latencies: `READY` HTTP p50/p95/p99 = `263.36 / 551.99 / 776.2
 - **Submission & Audits:** [Final Submission Report](docs/FINAL_SUBMISSION_REPORT.md) · [Final API Compatibility](docs/FINAL_API_COMPATIBILITY.md) · [Final Security Audit](docs/FINAL_SECURITY_AUDIT.md) · [Challenge Requirements Matrix](docs/CHALLENGE_REQUIREMENTS.md) · [Webhook Replay Security](docs/WEBHOOK_REPLAY_SECURITY.md)
 - **Architecture & Ops:** [Architecture](docs/ARCHITECTURE.md) · [Deployment Checklist](docs/DEPLOYMENT_CHECKLIST.md) · [Simulator Guide](docs/SIMULATOR.md) · [Dispatch Walkthrough](docs/DISPATCH_WALKTHROUGH.md)
 - **Interviews & Demo:** [Interview Preparation (20 Q&As)](docs/INTERVIEW_PREPARATION.md) · [5-Minute Demo Script](docs/DEMO_SCRIPT.md)
-- **Phase Reports:** [Phase 1](PHASE_1_IMPLEMENTATION.md) · [Phase 2](PHASE_2_IMPLEMENTATION.md) · [Phase 3](PHASE_3_IMPLEMENTATION.md) · [Phase 4](docs/PHASE_4_IMPLEMENTATION.md) · [Phase 5](docs/PHASE_5_IMPLEMENTATION.md) · [Phase 6](docs/PHASE_6_IMPLEMENTATION.md) · [Phase 7](docs/PHASE_7_IMPLEMENTATION.md) · [Phase 9 Audit](docs/PHASE_9_EVALUATOR_AUDIT.md) · [Phase 10 Verification](docs/PHASE_10_VERIFICATION.md)
+- **Phase Reports:** [Phase 1](PHASE_1_IMPLEMENTATION.md) · [Phase 2](PHASE_2_IMPLEMENTATION.md) · [Phase 3](PHASE_3_IMPLEMENTATION.md) · [Phase 4](docs/PHASE_4_IMPLEMENTATION.md) · [Phase 5](docs/PHASE_5_IMPLEMENTATION.md) · [Phase 6](docs/PHASE_6_IMPLEMENTATION.md) · [Phase 7](docs/PHASE_7_IMPLEMENTATION.md) · [Phase 9 Audit](docs/PHASE_9_EVALUATOR_AUDIT.md) · [Phase 10 Verification](docs/PHASE_10_VERIFICATION.md) · [Phase 14 Live Integration Audit](docs/PHASE_14_LIVE_INTEGRATION_AUDIT.md)
 
 ---
 
