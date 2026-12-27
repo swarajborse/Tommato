@@ -269,10 +269,10 @@ Captured directly from the production frontend build (`frontend/dist`, Demo Mode
 
 ### Automated Backend Test Suite (`./mvnw -B verify`)
 - **Unit tests (Surefire):** **`105 / 105` passed** (`0` failures, `0` errors, `0` skipped)
-- **Integration / Concurrency / E2E tests (Failsafe, PostgreSQL 16 + Redis 7 Testcontainers):** **`82 / 82` passed** (`0` failures, `0` errors, `0` skipped)
-- **Total:** **`187 / 187` passed** *(includes `RedisRateLimiterTest`, `ClientIpResolverTest`, `DistributedRateLimitIT`, `DistributedRateLimitEvalDisabledIT`, `OrderBatchCompatibilityEvaluatorTest`, `OrderBatchingIT`, `SurgeAssignmentStrategyTest`, and `DispatchSurgeAssignmentIT`)*
+- **Integration / Concurrency / E2E tests (Failsafe, PostgreSQL 16 + Redis 7 Testcontainers):** **`83 / 83` passed** (`0` failures, `0` errors, `0` skipped)
+- **Total:** **`188 / 188` passed** *(includes `RedisRateLimiterTest`, `ClientIpResolverTest`, `DistributedRateLimitIT`, `DistributedRateLimitEvalDisabledIT`, `OrderBatchCompatibilityEvaluatorTest`, `OrderBatchingIT`, `SurgeAssignmentStrategyTest`, and `DispatchSurgeAssignmentIT`)*
 
-*(Note: Local 200- and 300-order simulations below were recorded prior to adding the three bonus features and have not yet been re-run on the updated code; bonus features are not yet deployed to Railway.)*
+*(Note: Bonus features are verified locally and not yet deployed to Railway. Latest 300-order local sim below ran on the updated code with `300/300` delivered and `0` PG invariant violations; `32/1,700` extra simulator GPS pings hit HTTP `429` from the new `30/60s` per-rider rate limit because `simulate.py` adds 2 extra pings per delivered order on top of the 5s loop.)*
 
 ### Load Simulations (Local Single-Instance Docker Compose)
 
@@ -280,6 +280,7 @@ Verified on local single-instance `prod`-profile Docker Compose (`PostgreSQL 16.
 
 | Run | Report | Orders (C/D/F/P) | Duration | HTTP Reqs / Error | GPS Pings / Error | Latency (p50/p95/p99) | PG Invariants |
 |---|---|---:|---:|---:|---:|---:|---|
+| Post-bonus (300-order) | [sim_report_20261227_082251.md](reports/sim_report_20261227_082251.md) | `300/300/0/0` | `53.88 s` | `8,933 / 0.36%` (`32`×`429`) | `1,668 / 32` | `89.20 / 383.54 / 577.37 ms` | `0` dupes, `0` cap violations, `0` double pay, `0` nonzero riders |
 | Phase 11 (exact eval) | [sim_report_20261226_112340.md](reports/sim_report_20261226_112340.md) | `300/300/0/0` | `80.56 s` | `11,259 / 0.00%` | `2,200 / 0` | `59.71 / 477.96 / 774.69 ms` | `0` dupes, `0` cap violations, `0` double pay |
 | Phase 10 (baseline) | [sim_report_20261226_110841.md](reports/sim_report_20261226_110841.md) | `200/200/0/0` | `54.28 s` | `7,435 / 0.00%` | `1,500 / 0` | `82.02 / 527.62 / 749.14 ms` | `0` dupes, `0` cap violations |
 

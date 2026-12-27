@@ -1,0 +1,298 @@
+{
+  "generated_at": "2026-12-27T08:22:51.612282Z",
+  "started_at": "2026-12-27T08:21:57.722143Z",
+  "base_url": "http://localhost:18080",
+  "config": {
+    "riders": 100,
+    "restaurants": 10,
+    "customers": 300,
+    "orders": 300,
+    "rider_capacity": 2,
+    "concurrency": 16,
+    "location_interval_seconds": 5.0,
+    "offer_poll_interval_seconds": 1.0,
+    "duration_limit_seconds": 120,
+    "reject_rate": 0.1,
+    "timeout_rate": 0.05,
+    "sse_samples": 5,
+    "seed": 42,
+    "namespace": "sim"
+  },
+  "metrics": {
+    "duration_seconds": 53.88,
+    "orders_created": 300,
+    "orders_delivered": 300,
+    "orders_failed": 0,
+    "orders_pending": 0,
+    "orders_failed_or_incomplete": 0,
+    "orders_created_per_sec": 5.568,
+    "dispatch_latency_ready_http_ms": {
+      "p50": 204.33,
+      "p95": 378.8,
+      "p99": 561.38
+    },
+    "time_ready_to_first_offer_ms": {
+      "count": 300,
+      "p50": 1422.0,
+      "p95": 2781.0,
+      "p99": 3078.79
+    },
+    "time_ready_to_assignment_ms": {
+      "count": 300,
+      "p50": 1969.0,
+      "p95": 5016.55,
+      "p99": 32485.0
+    },
+    "offers_seen": 340,
+    "offers_accepted": 300,
+    "offers_rejected": 27,
+    "offers_expired": 13,
+    "offer_acceptance_rate": 0.8824,
+    "location_updates_sent": 1668,
+    "location_updates_failed": 32,
+    "location_updates_per_sec": 30.961,
+    "sse_streams_checked": 5,
+    "sse_events_received": 67,
+    "total_requests": 8933,
+    "failed_requests": 32,
+    "api_error_rate": 0.0036,
+    "latency_ms": {
+      "p50": 89.2,
+      "p95": 383.54,
+      "p99": 577.37
+    },
+    "per_endpoint_latency": {
+      "GET /api/orders/{id}/track (open)": {
+        "count": 5,
+        "p50_ms": 321.75,
+        "p95_ms": 360.22,
+        "p99_ms": 362.28
+      },
+      "GET /api/riders/{id}/offers": {
+        "count": 4800,
+        "p50_ms": 36.49,
+        "p95_ms": 236.95,
+        "p99_ms": 355.78
+      },
+      "POST /api/eval/actors": {
+        "count": 1,
+        "p50_ms": 1170.29,
+        "p95_ms": 1170.29,
+        "p99_ms": 1170.29
+      },
+      "POST /api/orders": {
+        "count": 300,
+        "p50_ms": 274.51,
+        "p95_ms": 603.76,
+        "p99_ms": 678.83
+      },
+      "POST /api/orders/{id}/status (ACCEPTED)": {
+        "count": 300,
+        "p50_ms": 174.86,
+        "p95_ms": 353.37,
+        "p99_ms": 431.17
+      },
+      "POST /api/orders/{id}/status (DELIVERED)": {
+        "count": 300,
+        "p50_ms": 159.54,
+        "p95_ms": 404.88,
+        "p99_ms": 547.16
+      },
+      "POST /api/orders/{id}/status (PICKED_UP)": {
+        "count": 300,
+        "p50_ms": 147.92,
+        "p95_ms": 356.98,
+        "p99_ms": 439.25
+      },
+      "POST /api/orders/{id}/status (READY)": {
+        "count": 300,
+        "p50_ms": 204.12,
+        "p95_ms": 378.59,
+        "p99_ms": 561.18
+      },
+      "POST /api/payments/initiate": {
+        "count": 300,
+        "p50_ms": 150.81,
+        "p95_ms": 318.75,
+        "p99_ms": 448.7
+      },
+      "POST /api/payments/webhook": {
+        "count": 300,
+        "p50_ms": 225.0,
+        "p95_ms": 433.62,
+        "p99_ms": 537.13
+      },
+      "POST /api/riders/{id}/location": {
+        "count": 1700,
+        "p50_ms": 142.51,
+        "p95_ms": 401.76,
+        "p99_ms": 544.24
+      },
+      "POST /api/riders/{id}/offers/{offerId}/accept": {
+        "count": 300,
+        "p50_ms": 365.45,
+        "p95_ms": 678.74,
+        "p99_ms": 895.71
+      },
+      "POST /api/riders/{id}/offers/{offerId}/reject": {
+        "count": 27,
+        "p50_ms": 222.46,
+        "p95_ms": 452.27,
+        "p99_ms": 557.72
+      }
+    },
+    "error_samples": [
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 38 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:23.994091Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 39 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:24.005751Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 33 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:28.954896Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 34 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:29.003558Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 31 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:32.876088Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 31 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:32.920944Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 29 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:33.969058Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 29 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:33.971585Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 28 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:33.976579Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 30 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:33.990497Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 29 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:34.017916Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 24 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:38.964927Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 23 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:38.982956Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 24 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:38.983969Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 24 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:38.985964Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 25 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:39.004852Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 24 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:39.023033Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 24 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:39.033077Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 19 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:43.999980Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 19 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:44.000994Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 18 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:44.004510Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 20 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:44.013972Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 20 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:44.020794Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 19 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:44.046086Z"
+      },
+      {
+        "endpoint": "POST /api/riders/{id}/location",
+        "status": 429,
+        "detail": "{\"success\":false,\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded for rider location updates. Please retry after 13 seconds.\",\"details\":[],\"timestamp\":\"2026-12-27",
+        "timestamp": "2026-12-27T08:22:49.004839Z"
+      }
+    ]
+  },
+  "disclaimer": "Measured against a single-instance local run using the configured order count. Do not extrapolate these results as proof of sustained 50,000 orders/day peak production readiness."
+}
